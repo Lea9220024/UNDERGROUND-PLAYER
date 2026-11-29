@@ -8,6 +8,19 @@ type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Pro
 const STORE = 'tracks';
 const audioTypes = /\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i;
 const fmt = (n: number) => `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, '0')}`;
+type PlaybackSettings = { volume: number; shuffle: boolean; repeat: boolean };
+const readPlaybackSettings = (): PlaybackSettings => {
+  try {
+    const raw = localStorage.getItem('underground-playback-settings');
+    if (!raw) return { volume: 0.85, shuffle: false, repeat: false };
+    const saved = JSON.parse(raw) as Partial<PlaybackSettings>;
+    return {
+      volume: typeof saved.volume === 'number' && Number.isFinite(saved.volume) ? Math.max(0, Math.min(1, saved.volume)) : 0.85,
+      shuffle: typeof saved.shuffle === 'boolean' ? saved.shuffle : false,
+      repeat: typeof saved.repeat === 'boolean' ? saved.repeat : false
+    };
+  } catch { return { volume: 0.85, shuffle: false, repeat: false }; }
+};
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -92,7 +105,7 @@ export default function App() {
   const [folderFilter, setFolderFilter] = useState('');
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(0.85);
+  const [volume, setVolume] = useState(() => readPlaybackSettings().volume);
   const [message, setMessage] = useState('Importá música para crear tu biblioteca local');
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -105,8 +118,8 @@ export default function App() {
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [eq, setEq] = useState<number[]>(() => { try { const saved = localStorage.getItem('underground-eq'); const parsed = saved ? JSON.parse(saved) : null; return Array.isArray(parsed) && parsed.length === 5 && parsed.every((value: unknown) => typeof value === 'number' && Number.isFinite(value)) ? parsed.map((value: number) => Math.max(-12, Math.min(12, value))) : [0, 0, 0, 0, 0]; } catch { return [0, 0, 0, 0, 0]; } });
-  const [shuffle, setShuffle] = useState(false);
-  const [repeat, setRepeat] = useState(false);
+  const [shuffle, setShuffle] = useState(() => readPlaybackSettings().shuffle);
+  const [repeat, setRepeat] = useState(() => readPlaybackSettings().repeat);
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
@@ -129,6 +142,7 @@ export default function App() {
 
   useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
+  useEffect(() => { try { localStorage.setItem('underground-playback-settings', JSON.stringify({ volume, shuffle, repeat })); } catch { /* Storage may be unavailable */ } }, [volume, shuffle, repeat]);
   useEffect(() => { if (!current?.cover) { setCoverUrl(null); return; } const url = URL.createObjectURL(current.cover); setCoverUrl(url); return () => URL.revokeObjectURL(url); }, [current?.id, current?.cover]);
   useEffect(() => {
     const standalone = window.matchMedia('(display-mode: standalone)').matches ||
