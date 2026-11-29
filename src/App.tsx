@@ -1,7 +1,7 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity } from 'lucide-react';
 
-type Track = { id: string; name: string; title: string; artist: string; album: string; folder: string; type: string; blob: Blob; favorite: boolean; addedAt: number; lyrics?: string };
+type Track = { id: string; name: string; title: string; artist: string; album: string; folder: string; type: string; blob: Blob; favorite: boolean; addedAt: number; lyrics?: string; cover?: Blob };
 type Section = 'all' | 'favorites' | 'folders';
 const DB = 'underground-player-db';
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
@@ -101,6 +101,8 @@ export default function App() {
   const [showVisualizer, setShowVisualizer] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
+  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const coverRef = useRef<HTMLInputElement>(null);
   const [eq, setEq] = useState<number[]>(() => { try { const saved = localStorage.getItem('underground-eq'); const parsed = saved ? JSON.parse(saved) : null; return Array.isArray(parsed) && parsed.length === 5 && parsed.every((value: unknown) => typeof value === 'number' && Number.isFinite(value)) ? parsed.map((value: number) => Math.max(-12, Math.min(12, value))) : [0, 0, 0, 0, 0]; } catch { return [0, 0, 0, 0, 0]; } });
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState(false);
@@ -126,6 +128,7 @@ export default function App() {
 
   useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
+  useEffect(() => { if (!current?.cover) { setCoverUrl(null); return; } const url = URL.createObjectURL(current.cover); setCoverUrl(url); return () => URL.revokeObjectURL(url); }, [current?.id, current?.cover]);
   useEffect(() => {
     const standalone = window.matchMedia('(display-mode: standalone)').matches ||
       Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
@@ -269,7 +272,7 @@ export default function App() {
         title: current.title,
         artist: current.artist || 'UNDERGROUND OFFLINE PLAYER',
         album: current.album || 'Biblioteca local',
-        artwork: [{ src: `${import.meta.env.BASE_URL}icons/icon-192.png`, sizes: '192x192', type: 'image/png' }]
+        artwork: [{ src: coverUrl || `${import.meta.env.BASE_URL}icons/icon-192.png`, sizes: coverUrl ? '512x512' : '192x192', type: coverUrl ? (current.cover?.type || 'image/jpeg') : 'image/png' }]
       });
     } else navigator.mediaSession.metadata = null;
     const actions: Array<[MediaSessionAction, MediaSessionActionHandler | null]> = [
@@ -286,7 +289,7 @@ export default function App() {
     return () => actions.forEach(([action]) => {
       try { navigator.mediaSession.setActionHandler(action, null); } catch { /* Acción no soportada */ }
     });
-  }, [current?.id, current?.title, current?.artist, current?.album, playing, tracks, activeId]);
+  }, [current?.id, current?.title, current?.artist, current?.album, current?.cover, coverUrl, playing, tracks, activeId]);
   useEffect(() => {
     if (!('mediaSession' in navigator) || !duration || !Number.isFinite(duration)) return;
     try { navigator.mediaSession.setPositionState({ duration, playbackRate: 1, position: Math.min(progress, duration) }); } catch { /* No disponible */ }
@@ -322,6 +325,7 @@ export default function App() {
     }
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
+  const setTrackCover = async (files: FileList | null) => { if (!current || !files?.[0]) return; const file = files[0]; if (!file.type.startsWith('image/')) { setMessage('Seleccioná un archivo de imagen válido.'); return; } const updated = { ...current, cover: file }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setMessage('Carátula guardada localmente para esta pista.'); };
 
   return <div className="shell">
     <aside className="rail">
@@ -358,7 +362,7 @@ export default function App() {
       <div className="status-line"><span>{message}</span><span>LOCAL LIBRARY / PRIVATE BY DESIGN</span></div>
     </main>
     <footer className="player">
-      <div className="now-playing"><div className="cover"><Disc3 size={25}/></div><div><strong>{current?.title || 'NOTHING PLAYING'}</strong><small>{current?.artist || 'Seleccioná una pista'}</small></div><button className="mini-action" title="Editar metadatos" disabled={!current} onClick={startEdit}><Pencil size={15}/></button></div>
+      <div className="now-playing"><button className="cover cover-select" title="Asignar carátula" disabled={!current} onClick={() => coverRef.current?.click()}>{coverUrl ? <img src={coverUrl} alt="Carátula"/> : <Disc3 size={25}/>}</button><div><strong>{current?.title || 'NOTHING PLAYING'}</strong><small>{current?.artist || 'Seleccioná una pista'}</small></div><button className="mini-action" title="Editar metadatos" disabled={!current} onClick={startEdit}><Pencil size={15}/></button></div>
       <div className="transport"><div className="controls"><button title="Aleatorio" className={shuffle ? 'control-on' : ''} onClick={() => setShuffle(value => !value)}><Shuffle/></button><button onClick={() => void nextTrack(-1)}><SkipBack/></button><button className="play-main" onClick={() => void togglePlay()}>{playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</button><button onClick={() => void nextTrack(1)}><SkipForward/></button><button title="Repetir pista" className={repeat ? 'control-on' : ''} onClick={() => setRepeat(value => !value)}><Repeat/></button></div><div className="timeline"><span>{fmt(progress)}</span><input aria-label="Progreso" type="range" min="0" max={duration || 100} value={Math.min(progress, duration || 100)} onChange={event => seek(Number(event.target.value))}/><span>{fmt(duration)}</span></div></div>
       <div className="player-right"><button title="Letras LRC" className={showLyrics ? 'control-on' : ''} onClick={() => setShowLyrics(value => !value)}><FileText size={16}/></button><button title="Ecualizador" className={showEQ ? 'control-on' : ''} onClick={() => setShowEQ(value => !value)}><SlidersHorizontal size={16}/></button><button title="Visualizador" className={showVisualizer ? 'control-on' : ''} onClick={() => setShowVisualizer(value => !value)}><Activity size={16}/></button><Volume2 size={17}/><input aria-label="Volumen" type="range" min="0" max="1" step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))}/></div>
     </footer>
@@ -367,6 +371,7 @@ export default function App() {
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
     {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
     <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={updateTime} onLoadedMetadata={updateTime} onEnded={() => { if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+    <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>
     <input ref={fileRef} hidden type="file" accept="audio/*,.flac,.opus" multiple onChange={onFiles}/>
     <input ref={folderRef} hidden type="file" accept="audio/*,.flac,.opus" multiple {...({ webkitdirectory: '', directory: '' } as object)} onChange={onFiles}/>
     <input ref={lrcRef} hidden type="file" accept=".lrc,text/plain" multiple onChange={event => { void importLyrics(event.target.files); event.target.value = ''; }}/>
