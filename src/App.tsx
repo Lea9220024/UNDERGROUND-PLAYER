@@ -101,7 +101,7 @@ export default function App() {
   const [showVisualizer, setShowVisualizer] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
-  const [eq, setEq] = useState([0, 0, 0, 0, 0]);
+  const [eq, setEq] = useState<number[]>(() => { try { const saved = localStorage.getItem('underground-eq'); const parsed = saved ? JSON.parse(saved) : null; return Array.isArray(parsed) && parsed.length === 5 && parsed.every((value: unknown) => typeof value === 'number' && Number.isFinite(value)) ? parsed.map((value: number) => Math.max(-12, Math.min(12, value))) : [0, 0, 0, 0, 0]; } catch { return [0, 0, 0, 0, 0]; } });
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -167,6 +167,7 @@ export default function App() {
     else audio.pause();
   }, [playing, activeId]);
   useEffect(() => {
+    try { localStorage.setItem('underground-eq', JSON.stringify(eq)); } catch { /* Storage may be unavailable */ }
     filtersRef.current.forEach((filter, index) => { filter.gain.value = eq[index] || 0; });
   }, [eq]);
   useEffect(() => {
