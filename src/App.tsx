@@ -6,6 +6,8 @@ type Section = 'all' | 'favorites' | 'folders';
 const DB = 'underground-player-db';
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
 const STORE = 'tracks';
+const PLAYBACK_POSITION_KEY = 'underground-last-playback';
+type SavedPlayback = { trackId: string; position: number };
 const audioTypes = /\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i;
 const fmt = (n: number) => `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, '0')}`;
 type PlaybackSettings = { volume: number; shuffle: boolean; repeat: boolean };
@@ -100,6 +102,7 @@ export default function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const savedPlaybackRef = useRef<SavedPlayback | null>(null);
   const [query, setQuery] = useState('');
   const [section, setSection] = useState<Section>('all');
   const [folderFilter, setFolderFilter] = useState('');
@@ -140,7 +143,7 @@ export default function App() {
   const currentLyrics = useMemo(() => current?.lyrics ? parseLrc(current.lyrics) : [], [current?.lyrics]);
   const activeLyric = currentLyrics.filter(line => line.seconds <= progress).at(-1);
 
-  useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
+  useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); try { const raw = localStorage.getItem(PLAYBACK_POSITION_KEY); const saved = raw ? JSON.parse(raw) as Partial<SavedPlayback> : null; if (saved && typeof saved.trackId === 'string' && Number.isFinite(saved.position) && saved.position >= 0 && items.some(track => track.id === saved.trackId)) { savedPlaybackRef.current = { trackId: saved.trackId, position: saved.position }; setActiveId(saved.trackId); } } catch { /* Ignorar estado de reproducción inválido */ } }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
   useEffect(() => { try { localStorage.setItem('underground-playback-settings', JSON.stringify({ volume, shuffle, repeat })); } catch { /* Storage may be unavailable */ } }, [volume, shuffle, repeat]);
   useEffect(() => { if (!current?.cover) { setCoverUrl(null); return; } const url = URL.createObjectURL(current.cover); setCoverUrl(url); return () => URL.revokeObjectURL(url); }, [current?.id, current?.cover]);
@@ -175,6 +178,7 @@ export default function App() {
     audioRef.current.src = url;
     audioRef.current.load();
     setProgress(0); setDuration(0);
+    if (savedPlaybackRef.current?.trackId === activeId) { const resumeAt = savedPlaybackRef.current.position; const restorePosition = () => { if (audioRef.current && Number.isFinite(audioRef.current.duration)) { audioRef.current.currentTime = Math.min(resumeAt, Math.max(0, audioRef.current.duration - 0.25)); setProgress(audioRef.current.currentTime); savedPlaybackRef.current = null; } }; audioRef.current.addEventListener('loadedmetadata', restorePosition, { once: true }); }
     if (playing) audioRef.current.play().catch(() => { setPlaying(false); setMessage('El navegador no pudo reproducir este formato de audio.'); });
     return () => { if (objectUrlRef.current === url) { URL.revokeObjectURL(url); objectUrlRef.current = null; } };
   }, [activeId]);
@@ -313,7 +317,7 @@ export default function App() {
     const updated = { ...track, favorite: !track.favorite }; await putTrack(updated);
     setTracks(previous => previous.map(item => item.id === track.id ? updated : item));
   };
-  const updateTime = () => { if (audioRef.current) { setProgress(audioRef.current.currentTime || 0); setDuration(audioRef.current.duration || 0); } };
+  const updateTime = () => { if (audioRef.current) { const position = audioRef.current.currentTime || 0; setProgress(position); setDuration(audioRef.current.duration || 0); if (activeId) { try { localStorage.setItem(PLAYBACK_POSITION_KEY, JSON.stringify({ trackId: activeId, position } satisfies SavedPlayback)); } catch { /* Storage may be unavailable */ } } } };
   const seek = (value: number) => { if (audioRef.current) { audioRef.current.currentTime = value; setProgress(value); } };
   const startEdit = () => { if (!current) return; setDraft({ title: current.title, artist: current.artist, album: current.album }); setEditing(true); };
   const saveEdit = async () => { if (!current) return; const updated = { ...current, ...draft }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setEditing(false); setMessage('Metadatos actualizados en la biblioteca local.'); };
