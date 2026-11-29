@@ -341,9 +341,9 @@ audio { display: none; }
   .now-playing small { font-size: 9px; }
   .mini-action { display: none; }
   .transport { gap: 0; }
-  .controls { gap: 5px; }
-  .controls button { min-width: 32px; min-height: 36px; }
-  .controls button:first-child, .controls button:last-child { display: none; }
+  .controls { gap: 3px; }
+  .controls button { min-width: 29px; min-height: 36px; }
+  .controls button:first-child, .controls button:last-child { display: grid; }
   .controls .play-main { width: 36px; height: 36px; }
   .timeline { display: none; }
   .player-right {
@@ -370,7 +370,7 @@ audio { display: none; }
   .hero h2 { font-size: 38px; }
   .track { grid-template-columns: 25px minmax(0,1fr) 54px 30px; }
   .track-type { font-size: 7px; }
-  .controls { gap: 2px; }
+  .controls { gap: 0; }
 }
 @media (display-mode: standalone) {
   body { user-select: none; -webkit-user-select: none; }
@@ -379,4 +379,16 @@ audio { display: none; }
 
 @media (max-width: 680px) {
   .hero { display: none; }
+}
+
+/* Mobile visualizer: expand into an immersive listening view. */
+@media (max-width: 680px) {
+  .visualizer-panel {
+    inset: calc(12px + var(--safe-top)) 10px calc(72px + var(--safe-bottom));
+    width: auto; max-height: none; display: flex; flex-direction: column;
+    justify-content: space-between; padding: 16px; background: #0d0f11;
+    border-color: #594234;
+  }
+  .visualizer-panel canvas { width: 100%; height: min(44svh, 300px); margin-top: auto; margin-bottom: auto; }
+  .visualizer-panel .panel-head { font-size: 11px; }
 }
