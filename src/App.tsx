@@ -3,6 +3,11 @@ import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, Sk
 
 import type { Track } from './types/track';
 import { getTracks, putTrack, putTracks } from './storage/musicLibrary';
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+};
+
 type Section = 'all' | 'favorites' | 'folders';
 const PLAYBACK_POSITION_KEY = 'underground-last-playback';
 type SavedPlayback = { trackId: string; position: number };
