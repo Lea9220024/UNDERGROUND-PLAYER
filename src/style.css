@@ -131,7 +131,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--amber); out
 .outline-btn { background: transparent; color: var(--muted); }
 .outline-btn:hover, .reset-btn:hover { border-color: var(--ember); color: var(--amber); }
 .table-head, .track {
-  display: grid; grid-template-columns: minmax(220px, 2.1fr) 1fr 1.2fr 75px 38px;
+  display: grid; grid-template-columns: minmax(220px, 2.1fr) 1fr 1.2fr 75px 34px 38px;
   align-items: center; gap: 10px;
 }
 .table-head {
@@ -164,6 +164,9 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--amber); out
   background: var(--surface-1); color: var(--amber); font: 9px var(--font-mono);
 }
 .fav.on, .control-on { color: var(--ember) !important; }
+.queue-add { width:30px; min-width:30px; height:34px; display:grid; place-items:center; border:0; background:transparent; color:var(--muted); }
+.queue-add:hover:not(:disabled) { color:var(--amber); background:var(--surface-3); }
+.queue-add:disabled { opacity:.22; cursor:default; }
 .empty {
   min-height: 220px; display: flex; align-items: center; justify-content: center;
   flex-direction: column; gap: 11px; color: var(--muted);
@@ -244,6 +247,20 @@ input[type=range] { min-height: 22px; accent-color: var(--ember); }
 .lyrics-body p { margin: 7px 0; }
 .lyrics-body .lyric-active { color: var(--amber); font-weight: 650; font-size: 15px; }
 .muted { color: var(--muted); font-size: 11px; }
+.queue-list { max-height:min(52svh,460px); overflow:auto; padding:5px 0; }
+.queue-item { display:flex; align-items:center; gap:8px; min-height:48px; border-bottom:1px solid #202225; }
+.queue-item.queue-current { background:var(--surface-2); box-shadow:inset 2px 0 var(--ember); }
+.queue-track { min-width:0; flex:1; display:grid; grid-template-columns:28px minmax(0,1fr); gap:2px 7px; padding:7px; border:0; background:transparent; color:var(--text); text-align:left; }
+.queue-track span { grid-row:span 2; align-self:center; color:var(--ember); font:9px var(--font-mono); }
+.queue-track strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+.queue-track small { overflow:hidden; color:var(--muted); text-overflow:ellipsis; white-space:nowrap; font-size:9px; }
+.queue-actions { display:flex; gap:1px; }
+.queue-actions button { width:29px; height:32px; display:grid; place-items:center; border:0; background:transparent; color:var(--muted); }
+.queue-actions button:hover:not(:disabled) { color:var(--amber); background:var(--surface-3); }
+.queue-actions button:disabled { opacity:.2; }
+.queue-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid var(--line); color:var(--muted); font-size:9px; }
+.queue-footer button { min-height:30px; }
+.queue-empty { min-height:130px; }
 .visualizer-panel canvas { display: block; width: 100%; height: 120px; margin-top: 14px; }
 .modal-backdrop {
   position: fixed; z-index: 30; inset: 0; display: grid; place-items: center;
@@ -321,7 +338,7 @@ audio { display: none; }
   .table-head span:nth-child(2), .table-head span:nth-child(3), .table-head span:nth-child(4) { display: none; }
   .table-head span:first-child::after { content: " / ARTISTA"; }
   .track {
-    min-height: 58px; grid-template-columns: 29px minmax(0,1fr) 64px 34px;
+    min-height: 58px; grid-template-columns: 29px minmax(0,1fr) 28px 64px 34px;
     gap: 5px; padding: 5px 4px;
   }
   .track-play { width: 28px; min-width: 28px; height: 36px; }
@@ -330,6 +347,7 @@ audio { display: none; }
   .track-album, .track-folder { display: none; }
   .track-type { justify-self: end; padding: 3px 4px; font-size: 8px; }
   .fav { width: 30px; min-width: 30px; }
+  .queue-add { width:26px; min-width:26px; }
   .status-line { padding: 9px 2px; font-size: 8px; }
   .status-line span:last-child { display: none; }
   .player {
@@ -372,7 +390,7 @@ audio { display: none; }
   .top-actions { max-width: 48%; }
   .install-btn, .icon-btn { padding-inline: 6px; font-size: 7px; }
   .hero h2 { font-size: 38px; }
-  .track { grid-template-columns: 25px minmax(0,1fr) 54px 30px; }
+  .track { grid-template-columns: 25px minmax(0,1fr) 24px 54px 30px; }
   .track-type { font-size: 7px; }
   .controls { gap: 0; }
 }
