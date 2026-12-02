@@ -1,8 +1,8 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library } from 'lucide-react';
+import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch } from 'lucide-react';
 
 import type { Track } from './types/track';
-import { getTracks, putTrack, putTracks } from './storage/musicLibrary';
+import { deleteTracks, getTracks, putTrack, putTracks } from './storage/musicLibrary';
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -11,6 +11,7 @@ type InstallPromptEvent = Event & {
 type Section = 'all' | 'favorites' | 'folders';
 type Playlist = { id: string; name: string; trackIds: string[]; createdAt: number; updatedAt: number };
 type EqPreset = { id: string; name: string; values: number[] };
+type DuplicateGroup = { hash: string; tracks: Track[] };
 const BUILTIN_EQ_PRESETS: EqPreset[] = [
   { id: 'flat', name: 'Flat', values: [0, 0, 0, 0, 0] },
   { id: 'bass', name: 'Bass Boost', values: [6, 4, 1, 0, 1] },
@@ -122,6 +123,11 @@ export default function App() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [playlistsLoaded, setPlaylistsLoaded] = useState(false);
   const [showPlaylists, setShowPlaylists] = useState(false);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const [scanningDuplicates, setScanningDuplicates] = useState(false);
+  const [duplicateScanProgress, setDuplicateScanProgress] = useState({ done: 0, total: 0 });
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
+  const [duplicateSelection, setDuplicateSelection] = useState<Set<string>>(() => new Set());
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistName, setPlaylistName] = useState('');
   const [editing, setEditing] = useState(false);
@@ -406,6 +412,74 @@ export default function App() {
     }
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
+  const scanLibraryDuplicates = async () => {
+    if (!tracks.length) { setDuplicateGroups([]); setMessage('La biblioteca está vacía.'); return; }
+    if (!globalThis.crypto?.subtle) { setMessage('El navegador no permite analizar archivos de forma segura en este contexto. Abrí la PWA mediante HTTPS.'); return; }
+    setScanningDuplicates(true);
+    setDuplicateGroups([]);
+    setDuplicateSelection(new Set());
+    setDuplicateScanProgress({ done: 0, total: tracks.length });
+    try {
+      const byHash = new Map<string, Track[]>();
+      for (let index = 0; index < tracks.length; index++) {
+        const track = tracks[index];
+        const bytes = await track.blob.arrayBuffer();
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        const hash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+        const group = byHash.get(hash) || [];
+        group.push(track);
+        byHash.set(hash, group);
+        setDuplicateScanProgress({ done: index + 1, total: tracks.length });
+      }
+      const groups = Array.from(byHash.entries())
+        .filter(([, items]) => items.length > 1)
+        .map(([hash, items]) => ({ hash, tracks: [...items].sort((a, b) => a.addedAt - b.addedAt) }));
+      const defaults = new Set(groups.flatMap(group => group.tracks.slice(1).map(track => track.id)));
+      setDuplicateGroups(groups);
+      setDuplicateSelection(defaults);
+      setMessage(groups.length ? `Análisis terminado: ${groups.length} grupo(s) de archivos idénticos.` : 'Análisis terminado: no se encontraron archivos idénticos.');
+    } catch {
+      setMessage('No se pudo completar el análisis de duplicados. No se eliminó ningún archivo.');
+    } finally {
+      setScanningDuplicates(false);
+    }
+  };
+  const toggleDuplicateSelection = (id: string, checked: boolean) => {
+    setDuplicateSelection(previous => {
+      const next = new Set(previous);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  };
+  const removeSelectedDuplicates = async () => {
+    const ids = Array.from(duplicateSelection);
+    if (!ids.length) return;
+    if (!window.confirm(`¿Eliminar ${ids.length} archivo(s) duplicado(s) de la biblioteca? Se conservarán las copias no seleccionadas. Esta acción no se puede deshacer.`)) return;
+    try {
+      await deleteTracks(ids);
+      const removed = new Set(ids);
+      setTracks(previous => previous.filter(track => !removed.has(track.id)));
+      setQueueIds(previous => previous.filter(id => !removed.has(id)));
+      setPlaylists(previous => previous.map(item => ({ ...item, trackIds: item.trackIds.filter(id => !removed.has(id)), updatedAt: Date.now() })));
+      if (savedPlaybackRef.current && removed.has(savedPlaybackRef.current.trackId)) savedPlaybackRef.current = null;
+      if (activeId && removed.has(activeId)) {
+        const replacement = tracks.find(track => !removed.has(track.id));
+        setPlaying(false);
+        setActiveId(replacement?.id || null);
+      }
+      try {
+        const saved = localStorage.getItem(PLAYBACK_POSITION_KEY);
+        const position = saved ? JSON.parse(saved) as Partial<SavedPlayback> : null;
+        if (position?.trackId && removed.has(position.trackId)) localStorage.removeItem(PLAYBACK_POSITION_KEY);
+      } catch { /* Ignorar estado de reproducción inválido */ }
+      setDuplicateGroups(previous => previous.map(group => ({ ...group, tracks: group.tracks.filter(track => !removed.has(track.id)) })).filter(group => group.tracks.length > 1));
+      setDuplicateSelection(new Set());
+      setMessage(`${ids.length} copia(s) duplicada(s) eliminada(s) de la biblioteca. Los archivos originales del dispositivo no se modificaron.`);
+    } catch {
+      setMessage('No se pudieron eliminar las copias seleccionadas. La biblioteca no se actualizó.');
+    }
+  };
+
   const setTrackCover = async (files: FileList | null) => { if (!current || !files?.[0]) return; const file = files[0]; if (!file.type.startsWith('image/')) { setMessage('Seleccioná un archivo de imagen válido.'); return; } const updated = { ...current, cover: file }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setMessage('Carátula guardada localmente para esta pista.'); };
 
   return <div className="shell">
@@ -429,7 +503,7 @@ export default function App() {
       </section>
       <section className="library-head">
         <div><div className="eyebrow">COLLECTION / {String(tracks.length).padStart(3, '0')} TRACKS</div><h3>{section === 'favorites' ? 'FAVORITOS' : section === 'folders' ? 'CARPETAS' : 'TU BIBLIOTECA'}<span>.</span></h3></div>
-        <div className="library-tools"><div className="search"><Search size={16}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar en tu música"/></div><button className="outline-btn" onClick={() => folderRef.current?.click()}><Folder size={15}/> IMPORTAR CARPETA</button></div>
+        <div className="library-tools"><button className="outline-btn duplicate-scan-trigger" onClick={() => { setShowDuplicates(true); setShowQueue(false); setShowPlaylists(false); }}><ScanSearch size={15}/> DUPLICADOS</button><div className="search"><Search size={16}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar en tu música"/></div><button className="outline-btn" onClick={() => folderRef.current?.click()}><Folder size={15}/> IMPORTAR CARPETA</button></div>
       </section>
       {section === 'folders' && <div className="folder-strip"><button className={!folderFilter ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setFolderFilter('')}>TODAS LAS CARPETAS</button>{folders.map(folder => <button key={folder} className={folderFilter === folder ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setFolderFilter(folder)}>{folder}</button>)}</div>}
       <div className="table-head"><span># / TRACK</span><span>ÁLBUM</span><span>CARPETA</span><span>FORMATO</span><span></span></div>
@@ -450,6 +524,7 @@ export default function App() {
     </footer>
     {showNowPlaying && current && <div className="now-playing-backdrop" onClick={() => setShowNowPlaying(false)}><section className="now-playing-screen" onClick={event => event.stopPropagation()}><header className="np-header"><button onClick={() => setShowNowPlaying(false)} title="Cerrar"><X/></button><span>NOW PLAYING / LOCAL</span><button title="Editar metadatos" onClick={startEdit}><Pencil/></button></header><div className="np-artwork">{coverUrl ? <img src={coverUrl} alt="Carátula"/> : <Disc3/>}</div><div className="np-track-info"><small>REPRODUCIENDO DESDE TU BIBLIOTECA</small><h2>{current.title}</h2><p>{current.artist}</p><span>{current.album}</span></div><div className="np-timeline"><span>{fmt(progress)}</span><input aria-label="Progreso de reproducción" type="range" min="0" max={duration || 100} value={Math.min(progress,duration || 100)} onChange={event => seek(Number(event.target.value))}/><span>{fmt(duration)}</span></div><div className="np-controls"><button title="Aleatorio" className={shuffle ? 'control-on' : ''} onClick={() => setShuffle(v => !v)}><Shuffle/></button><button title="Anterior" onClick={() => void nextTrack(-1)}><SkipBack/></button><button className="np-play" onClick={() => void togglePlay()}>{playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</button><button title="Siguiente" onClick={() => void nextTrack(1)}><SkipForward/></button><button title="Repetir" className={repeat ? 'control-on' : ''} onClick={() => setRepeat(v => !v)}><Repeat/></button></div><div className="np-tools"><button className={showQueue ? 'control-on' : ''} onClick={() => setShowQueue(v => !v)}><ListMusic/> COLA</button><button className={showLyrics ? 'control-on' : ''} onClick={() => setShowLyrics(v => !v)}><FileText/> LETRAS</button><button className={showEQ ? 'control-on' : ''} onClick={() => setShowEQ(v => !v)}><SlidersHorizontal/> EQ</button><button className={showVisualizer ? 'control-on' : ''} onClick={() => setShowVisualizer(v => !v)}><Activity/> VISUALIZER</button></div><div className="np-volume"><Volume2/><input aria-label="Volumen" type="range" min="0" max="1" step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))}/></div></section></div>}
     {showPlaylists && <section className="floating-panel playlists-panel"><div className="panel-head"><strong>PLAYLISTS / {playlists.length}</strong><button onClick={() => setShowPlaylists(false)} title="Cerrar playlists"><X size={16}/></button></div><form className="playlist-create" onSubmit={event => { event.preventDefault(); createPlaylist(); }}><input aria-label="Nombre de la playlist" placeholder="Nombre de la nueva playlist" value={playlistName} onChange={event => setPlaylistName(event.target.value)} maxLength={48}/><button type="submit" disabled={!playlistName.trim()} title="Crear playlist"><Plus size={16}/></button></form><div className="playlist-layout"><div className="playlist-list">{playlists.length ? playlists.map(item => <button key={item.id} className={selectedPlaylistId === item.id ? 'playlist-card selected' : 'playlist-card'} onClick={() => setSelectedPlaylistId(item.id)}><span className="playlist-icon"><ListMusic size={17}/></span><span className="playlist-card-copy"><strong>{item.name}</strong><small>{item.trackIds.length} canciones</small></span></button>) : <div className="playlist-empty">Todavía no creaste playlists.</div>}</div>{selectedPlaylist && <div className="playlist-detail"><div className="playlist-detail-head"><div><strong>{selectedPlaylist.name}</strong><small>{playlistTracks.length} pistas</small></div><div className="playlist-detail-actions"><button title="Renombrar playlist" onClick={() => renamePlaylist(selectedPlaylist.id)}><Pencil size={14}/></button><button title="Eliminar playlist" onClick={() => deletePlaylist(selectedPlaylist.id)}><Trash2 size={14}/></button></div></div><div className="playlist-play-actions"><button className="red-btn" onClick={() => void playPlaylist(selectedPlaylist)} disabled={!playlistTracks.length}><Play size={14}/> REPRODUCIR LISTA</button></div><div className="playlist-song-list">{playlistTracks.length ? playlistTracks.map((track,index) => <div className="playlist-song" key={track.id}><button className="playlist-song-play" onClick={() => { const ids = selectedPlaylist.trackIds.filter(id => tracks.some(t => t.id === id)); setQueueIds(ids); void playTrack(track.id); }}><span>{String(index+1).padStart(2,'0')}</span><strong>{track.title}</strong><small>{track.artist}</small></button><button title="Quitar de esta playlist" onClick={() => removeFromPlaylist(selectedPlaylist.id,track.id)}><X size={14}/></button></div>) : <div className="playlist-empty">Agregá canciones desde tu biblioteca.</div>}</div><div className="playlist-add-head">AGREGAR DESDE BIBLIOTECA</div><div className="playlist-add-list">{tracks.filter(track => !selectedPlaylist.trackIds.includes(track.id)).map(track => <button key={track.id} onClick={() => addToPlaylist(selectedPlaylist.id,track.id)}><Plus size={13}/><span><strong>{track.title}</strong><small>{track.artist}</small></span></button>)}</div></div>}</div><div className="queue-footer"><span>Playlists guardadas solo en este dispositivo.</span><span>Archivos originales intactos.</span></div></section>}
+    {showDuplicates && <section className="floating-panel duplicate-panel"><div className="panel-head"><strong>ANÁLISIS DE BIBLIOTECA / DUPLICADOS</strong><button onClick={() => setShowDuplicates(false)} title="Cerrar análisis"><X size={16}/></button></div><p className="duplicate-intro">Se comparan huellas SHA-256 del contenido completo de cada archivo. Detecta copias idénticas aunque tengan otro nombre o estén en otra carpeta.</p><button className="red-btn duplicate-run" onClick={() => void scanLibraryDuplicates()} disabled={scanningDuplicates || !tracks.length}><ScanSearch size={14}/>{scanningDuplicates ? ' ANALIZANDO...' : ' ESCANEAR BIBLIOTECA'}</button>{scanningDuplicates && <div className="duplicate-progress"><div><span>ARCHIVOS ANALIZADOS</span><strong>{duplicateScanProgress.done} / {duplicateScanProgress.total}</strong></div><progress value={duplicateScanProgress.done} max={duplicateScanProgress.total || 1}/></div>}{!scanningDuplicates && duplicateGroups.length > 0 && <><div className="duplicate-summary"><strong>{duplicateGroups.length} GRUPOS</strong><span>{duplicateGroups.reduce((sum, group) => sum + group.tracks.length - 1, 0)} COPIAS SOBRANTES</span></div><div className="duplicate-groups">{duplicateGroups.map((group, index) => <div className="duplicate-group" key={group.hash}><div className="duplicate-group-head"><strong>GRUPO {String(index + 1).padStart(2, '0')}</strong><span>{group.tracks.length} ARCHIVOS IDÉNTICOS</span></div>{group.tracks.map((track, trackIndex) => <label className="duplicate-track" key={track.id}><input type="checkbox" checked={duplicateSelection.has(track.id)} onChange={event => toggleDuplicateSelection(track.id, event.target.checked)}/><span className="duplicate-track-copy"><strong>{track.title}</strong><small>{track.name} · {track.folder}</small></span><span className={duplicateSelection.has(track.id) ? 'duplicate-action selected' : 'duplicate-action'}>{duplicateSelection.has(track.id) ? 'ELIMINAR' : trackIndex === 0 ? 'CONSERVAR · MÁS ANTIGUO' : 'CONSERVAR'}</span></label>)}</div>)}</div><div className="duplicate-footer"><span>{duplicateSelection.size} copia(s) seleccionada(s) para eliminar</span><button className="red-btn" onClick={() => void removeSelectedDuplicates()} disabled={!duplicateSelection.size}><Trash2 size={14}/> DEPURAR SELECCIÓN</button></div></>}{!scanningDuplicates && duplicateGroups.length === 0 && duplicateScanProgress.total > 0 && <div className="duplicate-empty">NO SE ENCONTRARON DUPLICADOS EXACTOS</div>}<div className="duplicate-note">La opción ELIMINAR quita la pista de la biblioteca interna de UNDERGROUND. No borra archivos de la memoria del teléfono ni de sus carpetas originales. Las letras, carátulas y metadatos de la copia eliminada también dejan de estar disponibles.</div></section>}
     {showQueue && <section className="floating-panel queue-panel"><div className="panel-head"><strong>COLA DE REPRODUCCIÓN / {queuedTracks.length}</strong><button onClick={() => setShowQueue(false)} title="Cerrar cola"><X size={16}/></button></div><div className="queue-list">{queuedTracks.length ? queuedTracks.map((track, index) => <div className={track.id === activeId ? 'queue-item queue-current' : 'queue-item'} key={track.id}><button className="queue-track" onClick={() => void playTrack(track.id)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{track.title}</strong><small>{track.artist}</small></button><div className="queue-actions"><button title="Subir" disabled={index === 0} onClick={() => moveInQueue(index, -1)}><ArrowUp size={14}/></button><button title="Bajar" disabled={index === queuedTracks.length - 1} onClick={() => moveInQueue(index, 1)}><ArrowDown size={14}/></button><button title="Quitar de la cola" onClick={() => removeFromQueue(track.id)}><Trash2 size={14}/></button></div></div>) : <div className="empty queue-empty"><ListMusic size={28}/><strong>COLA VACÍA</strong><span>Agregá pistas desde tu biblioteca.</span></div>}</div><div className="queue-footer"><span>La cola se guarda en este dispositivo.</span><button className="reset-btn" onClick={() => setQueueIds([])} disabled={!queueIds.length}>VACIAR COLA</button></div></section>}
     {showEQ && <section className="floating-panel eq-panel"><div className="panel-head"><strong>ECUALIZADOR / 5 BANDAS</strong><button onClick={() => setShowEQ(false)}><X size={16}/></button></div><div className="eq-preset-select"><label htmlFor="eq-preset">PRESET ACTIVO</label><select id="eq-preset" value={activeEqPresetId} onChange={event => applyEqPreset(event.target.value)}><optgroup label="PREDEFINIDOS">{BUILTIN_EQ_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{customEqPresets.length > 0 && <optgroup label="PERSONALIZADOS">{customEqPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select></div><div className="eq-sliders">{['60 Hz', '250 Hz', '1 kHz', '4 kHz', '12 kHz'].map((label, index) => <label key={label}><input aria-label={label} type="range" min="-12" max="12" step="1" value={eq[index]} onChange={event => setEq(previous => previous.map((value, i) => i === index ? Number(event.target.value) : value))}/><b>{eq[index] > 0 ? '+' : ''}{eq[index]} dB</b><span>{label}</span></label>)}</div><div className="eq-preset-actions">{eqPresetModified && activeEqPresetIsCustom && <button className="reset-btn" onClick={updateEqPreset}>ACTUALIZAR PRESET</button>}{activeEqPresetIsCustom && <><button className="reset-btn" onClick={renameEqPreset}>RENOMBRAR</button><button className="reset-btn" onClick={deleteEqPreset}>ELIMINAR</button></>}{eqPresetModified && !activeEqPresetIsCustom && <form className="eq-preset-save" onSubmit={event => { event.preventDefault(); saveEqPreset(); }}><input aria-label="Nombre del preset" placeholder="Nombre del preset" value={eqPresetName} onChange={event => setEqPresetName(event.target.value)} maxLength={32}/><button type="submit" disabled={!eqPresetName.trim()}>GUARDAR COMO</button></form>}<button className="reset-btn" onClick={() => applyEqPreset('flat')}>RESTABLECER</button></div></section>}
     {showLyrics && <section className="floating-panel lyrics-panel"><div className="panel-head"><strong>LETRAS / LRC</strong><button onClick={() => setShowLyrics(false)}><X size={16}/></button></div><div className="lyrics-body">{currentLyrics.length ? <>{currentLyrics.map((line, index) => <p key={`${line.seconds}-${index}`} className={activeLyric === line ? 'lyric-active' : ''}>{line.text}</p>)}<button className="reset-btn" onClick={() => lrcRef.current?.click()}>CAMBIAR ARCHIVO LRC</button></> : <><p className="muted">No hay letras sincronizadas para esta pista.</p><button className="reset-btn" onClick={() => lrcRef.current?.click()}>IMPORTAR ARCHIVO .LRC</button></>}</div></section>}
