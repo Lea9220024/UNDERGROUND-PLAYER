@@ -96,6 +96,7 @@ export default function App() {
   const [showNowPlaying, setShowNowPlaying] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [queueLoaded, setQueueLoaded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
@@ -123,10 +124,10 @@ export default function App() {
   const currentLyrics = useMemo(() => current?.lyrics ? parseLrc(current.lyrics) : [], [current?.lyrics]);
   const activeLyric = currentLyrics.filter(line => line.seconds <= progress).at(-1);
 
-  useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); try { const rawQueue = localStorage.getItem('underground-playback-queue'); const savedQueue = rawQueue ? JSON.parse(rawQueue) : null; setQueueIds(Array.isArray(savedQueue) ? savedQueue.filter((id: unknown): id is string => typeof id === 'string' && items.some(track => track.id === id)) : items.map(track => track.id)); } catch { setQueueIds(items.map(track => track.id)); } try { const raw = localStorage.getItem(PLAYBACK_POSITION_KEY); const saved = raw ? JSON.parse(raw) as Partial<SavedPlayback> : null; if (saved && typeof saved.trackId === 'string' && typeof saved.position === 'number' && Number.isFinite(saved.position) && saved.position >= 0 && items.some(track => track.id === saved.trackId)) { savedPlaybackRef.current = { trackId: saved.trackId, position: saved.position }; setActiveId(saved.trackId); } } catch { /* Ignorar estado de reproducción inválido */ } }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
+  useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); try { const rawQueue = localStorage.getItem('underground-playback-queue'); const savedQueue = rawQueue ? JSON.parse(rawQueue) : null; setQueueIds(Array.isArray(savedQueue) ? savedQueue.filter((id: unknown): id is string => typeof id === 'string' && items.some(track => track.id === id)) : items.map(track => track.id)); } catch { setQueueIds(items.map(track => track.id)); } finally { setQueueLoaded(true); } try { const raw = localStorage.getItem(PLAYBACK_POSITION_KEY); const saved = raw ? JSON.parse(raw) as Partial<SavedPlayback> : null; if (saved && typeof saved.trackId === 'string' && typeof saved.position === 'number' && Number.isFinite(saved.position) && saved.position >= 0 && items.some(track => track.id === saved.trackId)) { savedPlaybackRef.current = { trackId: saved.trackId, position: saved.position }; setActiveId(saved.trackId); } } catch { /* Ignorar estado de reproducción inválido */ } }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
   useEffect(() => { try { localStorage.setItem('underground-playback-settings', JSON.stringify({ volume, shuffle, repeat })); } catch { /* Storage may be unavailable */ } }, [volume, shuffle, repeat]);
-  useEffect(() => { try { localStorage.setItem('underground-playback-queue', JSON.stringify(queueIds)); } catch { /* Storage may be unavailable */ } }, [queueIds]);
+  useEffect(() => { if (!queueLoaded) return; try { localStorage.setItem('underground-playback-queue', JSON.stringify(queueIds)); } catch { /* Storage may be unavailable */ } }, [queueIds, queueLoaded]);
   useEffect(() => { if (!current?.cover) { setCoverUrl(null); return; } const url = URL.createObjectURL(current.cover); setCoverUrl(url); return () => URL.revokeObjectURL(url); }, [current?.id, current?.cover]);
   useEffect(() => {
     const standalone = window.matchMedia('(display-mode: standalone)').matches ||
@@ -270,7 +271,8 @@ export default function App() {
       const candidates = source.filter(track => track.id !== activeId); await playTrack(candidates[Math.floor(Math.random() * candidates.length)].id); return;
     }
     const index = source.findIndex(track => track.id === activeId);
-    await playTrack(source[(index + direction + source.length) % source.length].id);
+    const nextIndex = index < 0 ? (direction > 0 ? 0 : source.length - 1) : (index + direction + source.length) % source.length;
+    await playTrack(source[nextIndex].id);
   };
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
