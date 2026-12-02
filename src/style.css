@@ -532,3 +532,19 @@ audio { display: none; }
   .library-tools { flex-wrap:wrap; }
   .duplicate-scan-trigger { flex:1; justify-content:center; }
 }
+
+
+/* Keep the backup file picker available to Android Chrome while visually hidden. */
+.backup-file-input {
+  position: fixed !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+}
+.icon-btn:disabled { opacity: .55; cursor: wait; }
