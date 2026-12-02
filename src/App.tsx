@@ -2,7 +2,7 @@ import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from '
 import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch, HardDriveDownload, HardDriveUpload } from 'lucide-react';
 
 import type { Track } from './types/track';
-import { deleteTracks, getTracks, putTrack, putTracks } from './storage/musicLibrary';
+import { deleteTracks, getTracks, putTrack, putTracks, replaceAllTracks } from './storage/musicLibrary';
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
