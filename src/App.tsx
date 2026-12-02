@@ -6,6 +6,22 @@ import { getTracks, putTrack, putTracks } from './storage/musicLibrary';
 type Section = 'all' | 'favorites' | 'folders';
 const PLAYBACK_POSITION_KEY = 'underground-last-playback';
 type SavedPlayback = { trackId: string; position: number };
+const audioTypes = /\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i;
+const fmt = (n: number) => `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, '0')}`;
+type PlaybackSettings = { volume: number; shuffle: boolean; repeat: boolean };
+const readPlaybackSettings = (): PlaybackSettings => {
+  try {
+    const raw = localStorage.getItem('underground-playback-settings');
+    if (!raw) return { volume: 0.85, shuffle: false, repeat: false };
+    const saved = JSON.parse(raw) as Partial<PlaybackSettings>;
+    return {
+      volume: typeof saved.volume === 'number' && Number.isFinite(saved.volume) ? Math.max(0, Math.min(1, saved.volume)) : 0.85,
+      shuffle: typeof saved.shuffle === 'boolean' ? saved.shuffle : false,
+      repeat: typeof saved.repeat === 'boolean' ? saved.repeat : false
+    };
+  } catch { return { volume: 0.85, shuffle: false, repeat: false }; }
+};
+
 function parseLrc(raw: string) {
   return raw.split(/\r?\n/).map(line => {
     const match = line.match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/);
