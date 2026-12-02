@@ -1,5 +1,5 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ListPlus } from 'lucide-react';
+import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library } from 'lucide-react';
 
 import type { Track } from './types/track';
 import { getTracks, putTrack, putTracks } from './storage/musicLibrary';
@@ -104,7 +104,6 @@ export default function App() {
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistName, setPlaylistName] = useState('');
-  const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
