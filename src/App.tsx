@@ -461,6 +461,7 @@ export default function App() {
       setTracks(previous => previous.filter(track => !removed.has(track.id)));
       setQueueIds(previous => previous.filter(id => !removed.has(id)));
       setPlaylists(previous => previous.map(item => ({ ...item, trackIds: item.trackIds.filter(id => !removed.has(id)), updatedAt: Date.now() })));
+      if (savedPlaybackRef.current && removed.has(savedPlaybackRef.current.trackId)) savedPlaybackRef.current = null;
       if (activeId && removed.has(activeId)) {
         const replacement = tracks.find(track => !removed.has(track.id));
         setPlaying(false);
