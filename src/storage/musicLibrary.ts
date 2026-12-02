@@ -3,24 +3,6 @@ import type { Track } from '../types/track';
 const DB = 'underground-player-db';
 const STORE = 'tracks';
 
-type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
-const PLAYBACK_POSITION_KEY = 'underground-last-playback';
-const audioTypes = /\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i;
-const fmt = (n: number) => `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, '0')}`;
-type PlaybackSettings = { volume: number; shuffle: boolean; repeat: boolean };
-const readPlaybackSettings = (): PlaybackSettings => {
-  try {
-    const raw = localStorage.getItem('underground-playback-settings');
-    if (!raw) return { volume: 0.85, shuffle: false, repeat: false };
-    const saved = JSON.parse(raw) as Partial<PlaybackSettings>;
-    return {
-      volume: typeof saved.volume === 'number' && Number.isFinite(saved.volume) ? Math.max(0, Math.min(1, saved.volume)) : 0.85,
-      shuffle: typeof saved.shuffle === 'boolean' ? saved.shuffle : false,
-      repeat: typeof saved.repeat === 'boolean' ? saved.repeat : false
-    };
-  } catch { return { volume: 0.85, shuffle: false, repeat: false }; }
-};
-
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB, 1);
