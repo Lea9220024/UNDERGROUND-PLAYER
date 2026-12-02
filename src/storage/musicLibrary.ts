@@ -19,7 +19,7 @@ export async function getTracks(): Promise<Track[]> {
     request.onerror = () => reject(request.error);
   });
 }
-export export async function putTracks(items: Track[]) {
+export async function putTracks(items: Track[]) {
   const db = await openDB();
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
@@ -27,4 +27,4 @@ export export async function putTracks(items: Track[]) {
     tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
   });
 }
-async function putTrack(item: Track) { await putTracks([item]); }
+export async function putTrack(item: Track) { await putTracks([item]); }
