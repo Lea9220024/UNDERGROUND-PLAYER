@@ -29,6 +29,19 @@ export async function putTracks(items: Track[]) {
 }
 export async function putTrack(item: Track) { await putTracks([item]); }
 
+export async function replaceAllTracks(items: Track[]) {
+  const db = await openDB();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    store.clear();
+    items.forEach(item => store.put(item));
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error || new Error('La restauración fue cancelada.')); };
+  });
+}
+
 export async function deleteTracks(ids: string[]) {
   if (!ids.length) return;
   const db = await openDB();
