@@ -1,8 +1,8 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch } from 'lucide-react';
+import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch, HardDriveDownload, HardDriveUpload } from 'lucide-react';
 
 import type { Track } from './types/track';
-import { deleteTracks, getTracks, putTrack, putTracks } from './storage/musicLibrary';
+import { deleteTracks, getTracks, putTrack, putTracks, replaceAllTracks } from './storage/musicLibrary';
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -95,6 +95,26 @@ async function createMp3WithId3(blob: Blob, metadata: { title: string; artist: s
   output.set(original.subarray(audioStart, audioEnd), tag.length);
   return new Blob([output.buffer as ArrayBuffer], { type: 'audio/mpeg' });
 }
+
+const BACKUP_VERSION = 1;
+const BACKUP_STORAGE_KEYS = ['underground-eq', EQ_PRESETS_KEY, EQ_ACTIVE_PRESET_KEY, PLAYLISTS_KEY, 'underground-playback-settings', 'underground-playback-queue', PLAYBACK_POSITION_KEY];
+type BackupTrack = Omit<Track, 'blob' | 'cover'> & { blob: { type: string; base64: string }; cover?: { type: string; base64: string } };
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
+function base64ToBlob(base64: string, type: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type });
+}
+
 function safeDownloadName(value: string): string {
   return value.replace(/[\\/:*?"<>|]/g, '-').replace(/[. ]+$/, '').trim() || 'underground-track';
 }
@@ -124,6 +144,7 @@ export default function App() {
   const [playlistsLoaded, setPlaylistsLoaded] = useState(false);
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [scanningDuplicates, setScanningDuplicates] = useState(false);
   const [duplicateScanProgress, setDuplicateScanProgress] = useState({ done: 0, total: 0 });
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
@@ -134,6 +155,7 @@ export default function App() {
   const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const coverRef = useRef<HTMLInputElement>(null);
+  const backupFileRef = useRef<HTMLInputElement>(null);
   const [eq, setEq] = useState<number[]>(() => { try { const saved = localStorage.getItem('underground-eq'); const parsed = saved ? JSON.parse(saved) : null; return Array.isArray(parsed) && parsed.length === 5 && parsed.every((value: unknown) => typeof value === 'number' && Number.isFinite(value)) ? parsed.map((value: number) => Math.max(-12, Math.min(12, value))) : [0, 0, 0, 0, 0]; } catch { return [0, 0, 0, 0, 0]; } });
   const [customEqPresets, setCustomEqPresets] = useState<EqPreset[]>(readCustomEqPresets);
   const [activeEqPresetId, setActiveEqPresetId] = useState(() => { try { return localStorage.getItem(EQ_ACTIVE_PRESET_KEY) || 'flat'; } catch { return 'flat'; } });
@@ -412,6 +434,62 @@ export default function App() {
     }
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
+
+  const exportBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const backupTracks: BackupTrack[] = await Promise.all(tracks.map(async track => {
+        const { blob, cover, ...metadata } = track;
+        return { ...metadata, blob: { type: blob.type, base64: await blobToBase64(blob) }, ...(cover ? { cover: { type: cover.type, base64: await blobToBase64(cover) } } : {}) };
+      }));
+      const localStorageState = Object.fromEntries(BACKUP_STORAGE_KEYS.map(key => [key, localStorage.getItem(key)]));
+      const payload = { format: 'UNDERGROUND-PLAYER-BACKUP', version: BACKUP_VERSION, createdAt: new Date().toISOString(), tracks: backupTracks, localStorage: localStorageState };
+      const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+      setMessage(`Respaldo generado: ${tracks.length} pista(s), incluyendo audio, carátulas y configuración.`);
+    } catch {
+      setMessage('No se pudo generar el respaldo. La biblioteca original permanece intacta.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+  const importBackup = async (file: File | undefined) => {
+    if (!file || backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const payload = JSON.parse(await file.text()) as { format?: string; version?: number; tracks?: unknown[]; localStorage?: Record<string, unknown> };
+      if (payload.format !== 'UNDERGROUND-PLAYER-BACKUP' || payload.version !== BACKUP_VERSION || !Array.isArray(payload.tracks) || !payload.localStorage || typeof payload.localStorage !== 'object') {
+        throw new Error('Formato de respaldo no compatible.');
+      }
+      const restoredTracks: Track[] = payload.tracks.map((item: any) => {
+        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.title !== 'string' || typeof item.artist !== 'string' || typeof item.album !== 'string' || typeof item.folder !== 'string' || typeof item.type !== 'string' || typeof item.favorite !== 'boolean' || typeof item.addedAt !== 'number' || !item.blob || typeof item.blob.base64 !== 'string') {
+          throw new Error('El respaldo contiene una pista inválida.');
+        }
+        return { ...item, blob: base64ToBlob(item.blob.base64, typeof item.blob.type === 'string' ? item.blob.type : ''), ...(item.cover && typeof item.cover.base64 === 'string' ? { cover: base64ToBlob(item.cover.base64, typeof item.cover.type === 'string' ? item.cover.type : 'image/jpeg') } : { cover: undefined }) } as Track;
+      });
+      const allowedKeys = new Set(BACKUP_STORAGE_KEYS);
+      const savedState = Object.entries(payload.localStorage).filter(([key, value]) => allowedKeys.has(key) && (typeof value === 'string' || value === null));
+      if (!window.confirm(`¿Restaurar este respaldo? Se reemplazará la biblioteca actual por ${restoredTracks.length} pista(s) y se restaurarán playlists, cola y ajustes. Esta acción no se puede deshacer.`)) return;
+      await replaceAllTracks(restoredTracks);
+      BACKUP_STORAGE_KEYS.forEach(key => localStorage.removeItem(key));
+      savedState.forEach(([key, value]) => { if (typeof value === 'string') localStorage.setItem(key, value); });
+      setMessage('Respaldo restaurado. Actualizando UNDERGROUND…');
+      window.location.reload();
+    } catch (error) {
+      setMessage(error instanceof Error ? `No se pudo restaurar: ${error.message}` : 'No se pudo restaurar el respaldo. La biblioteca no fue reemplazada.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const scanLibraryDuplicates = async () => {
     if (!tracks.length) { setDuplicateGroups([]); setMessage('La biblioteca está vacía.'); return; }
     if (!globalThis.crypto?.subtle) { setMessage('El navegador no permite analizar archivos de forma segura en este contexto. Abrí la PWA mediante HTTPS.'); return; }
@@ -494,7 +572,7 @@ export default function App() {
     <main className="main">
       <header className="topbar">
         <div><div className="eyebrow">PERSONAL AUDIO SYSTEM / 001</div><h1>UNDERGROUND<span>.</span></h1></div>
-        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
+        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button><button className="icon-btn" disabled={backupBusy} onClick={() => backupFileRef.current?.click()} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
       </header>
       <section className="hero">
         <div className="hero-copy"><div className="eyebrow red">YOUR MUSIC. YOUR RULES.</div><h2>NO SIGNAL.<br/><em>NO LIMITS.</em></h2><p>Tu biblioteca. Tu dispositivo. Sin streaming. Sin cuentas. Sin anuncios.</p></div>
@@ -531,6 +609,7 @@ export default function App() {
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
     {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
     <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={updateTime} onLoadedMetadata={updateTime} onEnded={() => { if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+    <input ref={backupFileRef} hidden type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
     <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>
     <input ref={fileRef} hidden type="file" accept="audio/*,.flac,.opus" multiple onChange={onFiles}/>
     <input ref={folderRef} hidden type="file" accept="audio/*,.flac,.opus" multiple {...({ webkitdirectory: '', directory: '' } as object)} onChange={onFiles}/>

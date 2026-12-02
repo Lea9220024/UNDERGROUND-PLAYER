@@ -37,3 +37,10 @@ La primera apertura requiere conexión para descargar la aplicación. Después, 
 ## Limitaciones actuales
 
 Los metadatos editados se guardan en la biblioteca de la app y no sobrescriben el archivo original. Para archivos MP3, el editor permite exportar una copia con etiquetas ID3v2.4 (título, artista y álbum); los demás formatos mantienen los cambios únicamente en la biblioteca. La PWA no equivale a un servicio nativo Android para control absoluto de reproducción en segundo plano.
+
+
+## Respaldo y restauración
+
+Desde la cabecera de la app podés generar un respaldo JSON que incluye los archivos de audio almacenados en la biblioteca, carátulas, metadatos, favoritos, playlists, cola y ajustes del reproductor. Guardá ese archivo fuera del almacenamiento del navegador (por ejemplo, en otra carpeta o dispositivo).
+
+La restauración reemplaza la biblioteca local actual por el contenido del respaldo seleccionado. Requiere confirmación y recarga la aplicación al finalizar. El respaldo no se sube a ningún servidor; contiene tus archivos de audio y debe tratarse como información privada.
