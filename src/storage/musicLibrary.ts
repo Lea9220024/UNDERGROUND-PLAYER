@@ -11,7 +11,7 @@ function openDB(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
   });
 }
-async function getTracks(): Promise<Track[]> {
+export async function getTracks(): Promise<Track[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE).objectStore(STORE).getAll();
@@ -19,7 +19,7 @@ async function getTracks(): Promise<Track[]> {
     request.onerror = () => reject(request.error);
   });
 }
-async function putTracks(items: Track[]) {
+export export async function putTracks(items: Track[]) {
   const db = await openDB();
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
