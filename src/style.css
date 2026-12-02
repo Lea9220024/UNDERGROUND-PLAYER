@@ -238,6 +238,15 @@ input[type=range] { min-height: 22px; accent-color: var(--ember); }
   color: var(--text); font: 10px var(--font-mono); letter-spacing: .08em;
 }
 .panel-head button { width: 34px; height: 34px; border: 0; background: transparent; color: var(--muted); }
+.eq-preset-select { display:grid; grid-template-columns:110px minmax(0,1fr); align-items:center; gap:10px; padding:12px 0 2px; }
+.eq-preset-select label { color:var(--muted); font:9px var(--font-mono); letter-spacing:.08em; }
+.eq-preset-select select { min-width:0; height:34px; padding:0 9px; border:1px solid var(--line); border-radius:2px; background:var(--surface-1); color:var(--text); font:11px var(--font-mono); }
+.eq-preset-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.eq-preset-actions > button { min-height:30px; padding:6px 8px; font-size:9px; }
+.eq-preset-save { display:flex; flex:1 1 100%; gap:6px; padding:3px 0; }
+.eq-preset-save input { min-width:0; flex:1; height:31px; padding:0 8px; border:1px solid var(--line); background:var(--surface-1); color:var(--text); font-size:10px; }
+.eq-preset-save button { min-height:31px; padding:0 9px; border:1px solid var(--ember); background:var(--ember); color:var(--bg); font:9px var(--font-mono); }
+.eq-preset-save button:disabled { opacity:.4; }
 .eq-sliders { display: flex; justify-content: space-between; gap: 12px; padding: 18px 8px 13px; }
 .eq-sliders label { display: flex; align-items: center; flex-direction: column; gap: 9px; color: var(--muted); font: 9px var(--font-mono); }
 .eq-sliders input { width: 22px; height: 105px; accent-color: var(--ember); writing-mode: vertical-lr; direction: rtl; appearance: slider-vertical; }
