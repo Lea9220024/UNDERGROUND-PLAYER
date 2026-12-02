@@ -270,11 +270,33 @@ export default function App() {
       return { id: `${relative || file.name}-${file.size}-${file.lastModified}`, name: file.name, title, artist: 'Artista desconocido', album: 'Sin álbum', folder: parts.length > 1 ? parts.slice(0, -1).join('/') : 'Música importada', type: file.name.split('.').pop()?.toUpperCase() || 'AUDIO', blob: file, favorite: false, addedAt: Date.now() };
     });
     if (!items.length) { setMessage('No se encontraron archivos de audio compatibles.'); return; }
-    await putTracks(items);
-    setTracks(previous => { const map = new Map(previous.map(track => [track.id, track])); items.forEach(track => map.set(track.id, track)); return Array.from(map.values()).sort((a, b) => a.title.localeCompare(b.title)); });
-    setQueueIds(previous => { const known = new Set(previous); return [...previous, ...items.filter(track => !known.has(track.id)).map(track => track.id)]; });
-    setMessage(`${items.length} archivo(s) importado(s) y guardado(s) en este dispositivo.`);
-    if (!activeId) setActiveId(items[0].id);
+
+    // Reimporting an existing file must never reset its edited metadata or personal data.
+    const existingIds = new Set(tracks.map(track => track.id));
+    const seenIds = new Set<string>();
+    const newItems = items.filter(track => {
+      if (existingIds.has(track.id) || seenIds.has(track.id)) return false;
+      seenIds.add(track.id);
+      return true;
+    });
+    const alreadyPresent = items.length - newItems.length;
+    if (!newItems.length) {
+      setMessage(`${alreadyPresent} archivo(s) ya estaban en la biblioteca. No se modificó ningún dato.`);
+      return;
+    }
+
+    await putTracks(newItems);
+    setTracks(previous => {
+      const map = new Map(previous.map(track => [track.id, track]));
+      newItems.forEach(track => { if (!map.has(track.id)) map.set(track.id, track); });
+      return Array.from(map.values()).sort((a, b) => a.title.localeCompare(b.title));
+    });
+    setQueueIds(previous => {
+      const known = new Set(previous);
+      return [...previous, ...newItems.filter(track => !known.has(track.id)).map(track => track.id)];
+    });
+    setMessage(`${newItems.length} archivo(s) nuevo(s) importado(s).${alreadyPresent ? ` ${alreadyPresent} ya estaban en la biblioteca y se conservaron sin cambios.` : ''}`);
+    if (!activeId) setActiveId(newItems[0].id);
   };
   const importLyrics = async (files: FileList | null) => {
     if (!files?.length) return;
