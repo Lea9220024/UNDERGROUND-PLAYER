@@ -145,6 +145,7 @@ export default function App() {
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [backupReady, setBackupReady] = useState<{ url: string; filename: string } | null>(null);
   const [scanningDuplicates, setScanningDuplicates] = useState(false);
   const [duplicateScanProgress, setDuplicateScanProgress] = useState({ done: 0, total: 0 });
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
@@ -435,6 +436,21 @@ export default function App() {
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
 
+  const downloadPreparedBackup = () => {
+    if (!backupReady) return;
+    // This click is a direct user gesture, so Android Chrome can start the download.
+    const link = document.createElement('a');
+    link.href = backupReady.url;
+    link.download = backupReady.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    const url = backupReady.url;
+    setBackupReady(null);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setMessage('Descarga del respaldo iniciada. Verificá el archivo en Descargas.');
+  };
+
   const openBackupPicker = () => {
     const input = backupFileRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
     if (!input) { setMessage('No se pudo abrir el selector de respaldos.'); return; }
@@ -460,15 +476,9 @@ export default function App() {
       const payload = { format: 'UNDERGROUND-PLAYER-BACKUP', version: BACKUP_VERSION, createdAt: new Date().toISOString(), tracks: backupTracks, localStorage: localStorageState };
       const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      // Keep the object URL alive longer: Android Chrome may defer handling the download.
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setMessage(`Respaldo generado: ${tracks.length} pista(s), incluyendo audio, carátulas y configuración.`);
+      const filename = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
+      setBackupReady({ url, filename });
+      setMessage(`Respaldo preparado: ${tracks.length} pista(s). Tocá DESCARGAR RESPALDO para guardarlo en el dispositivo.`);
     } catch {
       setMessage('No se pudo generar el respaldo. La biblioteca original permanece intacta.');
     } finally {
@@ -587,7 +597,7 @@ export default function App() {
     <main className="main">
       <header className="topbar">
         <div><div className="eyebrow">PERSONAL AUDIO SYSTEM / 001</div><h1>UNDERGROUND<span>.</span></h1></div>
-        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button><button className="icon-btn" disabled={backupBusy} onClick={openBackupPicker} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
+        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button>{backupReady && <button className="icon-btn" onClick={downloadPreparedBackup} title="Guardar el respaldo preparado"><HardDriveDownload size={15}/><span>DESCARGAR RESPALDO</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={openBackupPicker} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
       </header>
       <section className="hero">
         <div className="hero-copy"><div className="eyebrow red">YOUR MUSIC. YOUR RULES.</div><h2>NO SIGNAL.<br/><em>NO LIMITS.</em></h2><p>Tu biblioteca. Tu dispositivo. Sin streaming. Sin cuentas. Sin anuncios.</p></div>
