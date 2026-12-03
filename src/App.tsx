@@ -488,11 +488,13 @@ export default function App() {
         if (index > 0) parts.push(',');
         parts.push(JSON.stringify(metadata).slice(0, -1));
         parts.push(',"blob":{"type":', JSON.stringify(blob.type), ',"base64":"');
-        parts.push(...await blobToBase64Parts(blob), '"');
+        for (const encodedPart of await blobToBase64Parts(blob)) parts.push(encodedPart);
+        parts.push('"');
         parts.push('}');
         if (cover) {
           parts.push(',"cover":{"type":', JSON.stringify(cover.type), ',"base64":"');
-          parts.push(...await blobToBase64Parts(cover), '"}');
+          for (const encodedPart of await blobToBase64Parts(cover)) parts.push(encodedPart);
+          parts.push('"}');
         }
         parts.push('}');
         setMessage(`Preparando respaldo: ${index + 1}/${tracks.length} pista(s)…`);
