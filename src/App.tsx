@@ -99,14 +99,19 @@ async function createMp3WithId3(blob: Blob, metadata: { title: string; artist: s
 const BACKUP_VERSION = 1;
 const BACKUP_STORAGE_KEYS = ['underground-eq', EQ_PRESETS_KEY, EQ_ACTIVE_PRESET_KEY, PLAYLISTS_KEY, 'underground-playback-settings', 'underground-playback-queue', PLAYBACK_POSITION_KEY];
 type BackupTrack = Omit<Track, 'blob' | 'cover'> & { blob: { type: string; base64: string }; cover?: { type: string; base64: string } };
-async function blobToBase64(blob: Blob): Promise<string> {
+async function blobToBase64Parts(blob: Blob): Promise<string[]> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  // Keep chunks divisible by three so independently encoded chunks concatenate
+  // into one valid Base64 value without padding in the middle.
+  const chunkSize = 0x6000;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+    let binary = '';
+    for (let index = 0; index < chunk.length; index += 1) binary += String.fromCharCode(chunk[index]);
+    parts.push(btoa(binary));
   }
-  return btoa(binary);
+  return parts;
 }
 function base64ToBlob(base64: string, type: string): Blob {
   const binary = atob(base64);
@@ -466,21 +471,44 @@ export default function App() {
   const exportBackup = async () => {
     if (backupBusy) return;
     setBackupBusy(true);
-    setMessage('Preparando respaldo: leyendo biblioteca y archivos de audio…');
+    setMessage(`Preparando respaldo de ${tracks.length} pista(s)…`);
     try {
-      const backupTracks: BackupTrack[] = await Promise.all(tracks.map(async track => {
-        const { blob, cover, ...metadata } = track;
-        return { ...metadata, blob: { type: blob.type, base64: await blobToBase64(blob) }, ...(cover ? { cover: { type: cover.type, base64: await blobToBase64(cover) } } : {}) };
-      }));
+      // Build the JSON as Blob parts and encode one audio file at a time.
+      // Avoid Promise.all + JSON.stringify(payload), which duplicates the full
+      // library in memory and can terminate Chrome on Android for large libraries.
+      const parts: BlobPart[] = [
+        '{"format":"UNDERGROUND-PLAYER-BACKUP","version":',
+        String(BACKUP_VERSION),
+        ',"createdAt":',
+        JSON.stringify(new Date().toISOString()),
+        ',"tracks":['
+      ];
+      for (let index = 0; index < tracks.length; index += 1) {
+        const { blob, cover, ...metadata } = tracks[index];
+        if (index > 0) parts.push(',');
+        parts.push(JSON.stringify(metadata).slice(0, -1));
+        parts.push(',"blob":{"type":', JSON.stringify(blob.type), ',"base64":"');
+        for (const encodedPart of await blobToBase64Parts(blob)) parts.push(encodedPart);
+        parts.push('"');
+        parts.push('}');
+        if (cover) {
+          parts.push(',"cover":{"type":', JSON.stringify(cover.type), ',"base64":"');
+          for (const encodedPart of await blobToBase64Parts(cover)) parts.push(encodedPart);
+          parts.push('"}');
+        }
+        parts.push('}');
+        setMessage(`Preparando respaldo: ${index + 1}/${tracks.length} pista(s)…`);
+      }
       const localStorageState = Object.fromEntries(BACKUP_STORAGE_KEYS.map(key => [key, localStorage.getItem(key)]));
-      const payload = { format: 'UNDERGROUND-PLAYER-BACKUP', version: BACKUP_VERSION, createdAt: new Date().toISOString(), tracks: backupTracks, localStorage: localStorageState };
-      const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      parts.push('],"localStorage":', JSON.stringify(localStorageState), '}');
+      const file = new Blob(parts, { type: 'application/json' });
       const url = URL.createObjectURL(file);
+      if (backupReady?.url) URL.revokeObjectURL(backupReady.url);
       const filename = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
       setBackupReady({ url, filename });
       setMessage(`Respaldo preparado: ${tracks.length} pista(s). Tocá DESCARGAR RESPALDO para guardarlo en el dispositivo.`);
-    } catch {
-      setMessage('No se pudo generar el respaldo. La biblioteca original permanece intacta.');
+    } catch (error) {
+      setMessage(error instanceof Error ? `No se pudo generar el respaldo: ${error.message}` : 'No se pudo generar el respaldo. La biblioteca original permanece intacta.');
     } finally {
       setBackupBusy(false);
     }
