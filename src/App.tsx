@@ -98,20 +98,40 @@ async function createMp3WithId3(blob: Blob, metadata: { title: string; artist: s
 
 const BACKUP_VERSION = 1;
 const BACKUP_STORAGE_KEYS = ['underground-eq', EQ_PRESETS_KEY, EQ_ACTIVE_PRESET_KEY, PLAYLISTS_KEY, 'underground-playback-settings', 'underground-playback-queue', PLAYBACK_POSITION_KEY];
-type BackupTrack = Omit<Track, 'blob' | 'cover'> & { blob: { type: string; base64: string }; cover?: { type: string; base64: string } };
-async function blobToBase64Parts(blob: Blob): Promise<string[]> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const parts: string[] = [];
-  // Keep chunks divisible by three so independently encoded chunks concatenate
-  // into one valid Base64 value without padding in the middle.
-  const chunkSize = 0x6000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
-    let binary = '';
-    for (let index = 0; index < chunk.length; index += 1) binary += String.fromCharCode(chunk[index]);
-    parts.push(btoa(binary));
+type BackupWritable = { write: (data: string) => Promise<void>; close: () => Promise<void>; abort?: () => Promise<void> };
+type BackupFileHandle = { createWritable: () => Promise<BackupWritable>; getFile: () => Promise<File> };
+type BackupDirectoryHandle = { getFileHandle: (name: string, options: { create: boolean }) => Promise<BackupFileHandle>; removeEntry: (name: string) => Promise<void> };
+type BackupWindow = Window & { showSaveFilePicker?: (options: { suggestedName: string; types: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<BackupFileHandle> };
+
+async function writeBlobAsBase64(blob: Blob, writable: BackupWritable): Promise<void> {
+  const reader = blob.stream().getReader();
+  let carry = new Uint8Array(0);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const bytes = new Uint8Array(carry.length + value.length);
+      bytes.set(carry);
+      bytes.set(value, carry.length);
+      const completeLength = bytes.length - (bytes.length % 3);
+      // Encode and write bounded chunks. Awaiting each write applies backpressure
+      // so neither the audio file nor its Base64 representation accumulates in RAM.
+      for (let offset = 0; offset < completeLength; offset += 0x6000) {
+        const end = Math.min(offset + 0x6000, completeLength);
+        let binary = '';
+        for (let index = offset; index < end; index += 1) binary += String.fromCharCode(bytes[index]);
+        await writable.write(btoa(binary));
+      }
+      carry = bytes.slice(completeLength);
+    }
+    if (carry.length) {
+      let binary = '';
+      for (let index = 0; index < carry.length; index += 1) binary += String.fromCharCode(carry[index]);
+      await writable.write(btoa(binary));
+    }
+  } finally {
+    reader.releaseLock();
   }
-  return parts;
 }
 function base64ToBlob(base64: string, type: string): Blob {
   const binary = atob(base64);
@@ -441,21 +461,6 @@ export default function App() {
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
 
-  const downloadPreparedBackup = () => {
-    if (!backupReady) return;
-    // This click is a direct user gesture, so Android Chrome can start the download.
-    const link = document.createElement('a');
-    link.href = backupReady.url;
-    link.download = backupReady.filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    const url = backupReady.url;
-    setBackupReady(null);
-    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    setMessage('Descarga del respaldo iniciada. Verificá el archivo en Descargas.');
-  };
-
   const openBackupPicker = () => {
     const input = backupFileRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
     if (!input) { setMessage('No se pudo abrir el selector de respaldos.'); return; }
@@ -470,45 +475,87 @@ export default function App() {
 
   const exportBackup = async () => {
     if (backupBusy) return;
+    const filename = `underground-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const picker = (window as BackupWindow).showSaveFilePicker;
+    // Open the native save dialog synchronously from the button gesture,
+    // before doing any asynchronous backup work.
+    const saveHandlePromise = picker
+      ? picker.call(window, { suggestedName: filename, types: [{ description: 'Respaldo UNDERGROUND', accept: { 'application/json': ['.json'] } }] })
+      : null;
     setBackupBusy(true);
     setMessage(`Preparando respaldo de ${tracks.length} pista(s)…`);
+    let writable: BackupWritable | null = null;
+    let temporaryDirectory: BackupDirectoryHandle | null = null;
     try {
-      // Build the JSON as Blob parts and encode one audio file at a time.
-      // Avoid Promise.all + JSON.stringify(payload), which duplicates the full
-      // library in memory and can terminate Chrome on Android for large libraries.
-      const parts: BlobPart[] = [
-        '{"format":"UNDERGROUND-PLAYER-BACKUP","version":',
-        String(BACKUP_VERSION),
-        ',"createdAt":',
-        JSON.stringify(new Date().toISOString()),
-        ',"tracks":['
-      ];
+      let fileHandle: BackupFileHandle;
+      if (saveHandlePromise) {
+        fileHandle = await saveHandlePromise;
+      } else {
+        // Fallback for browsers without the native save picker: stream to OPFS,
+        // then hand the completed disk-backed File to the browser download manager.
+        const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<BackupDirectoryHandle> };
+        if (!storage.getDirectory) throw new Error('Este navegador no permite guardar respaldos grandes. Abrí UNDERGROUND desde Chrome actualizado.');
+        temporaryDirectory = await storage.getDirectory();
+        fileHandle = await temporaryDirectory.getFileHandle(filename, { create: true });
+      }
+      writable = await fileHandle.createWritable();
+      const write = (value: string) => writable!.write(value);
+      await write('{"format":"UNDERGROUND-PLAYER-BACKUP","version":');
+      await write(String(BACKUP_VERSION));
+      await write(',"createdAt":');
+      await write(JSON.stringify(new Date().toISOString()));
+      await write(',"tracks":[');
+
       for (let index = 0; index < tracks.length; index += 1) {
         const { blob, cover, ...metadata } = tracks[index];
-        if (index > 0) parts.push(',');
-        parts.push(JSON.stringify(metadata).slice(0, -1));
-        parts.push(',"blob":{"type":', JSON.stringify(blob.type), ',"base64":"');
-        for (const encodedPart of await blobToBase64Parts(blob)) parts.push(encodedPart);
-        parts.push('"');
-        parts.push('}');
+        if (index > 0) await write(',');
+        await write(JSON.stringify(metadata).slice(0, -1));
+        await write(',"blob":{"type":');
+        await write(JSON.stringify(blob.type));
+        await write(',"base64":"');
+        await writeBlobAsBase64(blob, writable);
+        await write('"');
+        await write('}');
         if (cover) {
-          parts.push(',"cover":{"type":', JSON.stringify(cover.type), ',"base64":"');
-          for (const encodedPart of await blobToBase64Parts(cover)) parts.push(encodedPart);
-          parts.push('"}');
+          await write(',"cover":{"type":');
+          await write(JSON.stringify(cover.type));
+          await write(',"base64":"');
+          await writeBlobAsBase64(cover, writable);
+          await write('"}');
         }
-        parts.push('}');
-        setMessage(`Preparando respaldo: ${index + 1}/${tracks.length} pista(s)…`);
+        await write('}');
+        setMessage(`Respaldando pistas: ${index + 1}/${tracks.length}…`);
       }
+
       const localStorageState = Object.fromEntries(BACKUP_STORAGE_KEYS.map(key => [key, localStorage.getItem(key)]));
-      parts.push('],"localStorage":', JSON.stringify(localStorageState), '}');
-      const file = new Blob(parts, { type: 'application/json' });
-      const url = URL.createObjectURL(file);
-      if (backupReady?.url) URL.revokeObjectURL(backupReady.url);
-      const filename = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
-      setBackupReady({ url, filename });
-      setMessage(`Respaldo preparado: ${tracks.length} pista(s). Tocá DESCARGAR RESPALDO para guardarlo en el dispositivo.`);
+      await write('],"localStorage":');
+      await write(JSON.stringify(localStorageState));
+      await write('}');
+      await writable.close();
+      writable = null;
+
+      if (temporaryDirectory) {
+        const file = await fileHandle.getFile();
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => {
+          URL.revokeObjectURL(url);
+          void temporaryDirectory?.removeEntry(filename).catch(() => undefined);
+        }, 120000);
+      }
+      setMessage(`Respaldo completado: ${tracks.length} pista(s). ${temporaryDirectory ? 'Revisá Descargas.' : 'El archivo quedó guardado en la ubicación elegida.'}`);
     } catch (error) {
-      setMessage(error instanceof Error ? `No se pudo generar el respaldo: ${error.message}` : 'No se pudo generar el respaldo. La biblioteca original permanece intacta.');
+      await writable?.abort?.().catch(() => undefined);
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setMessage('Respaldo cancelado. No se modificó la biblioteca.');
+      } else {
+        setMessage(error instanceof Error ? `No se pudo generar el respaldo: ${error.message}` : 'No se pudo generar el respaldo.');
+      }
     } finally {
       setBackupBusy(false);
     }
@@ -625,7 +672,7 @@ export default function App() {
     <main className="main">
       <header className="topbar">
         <div><div className="eyebrow">PERSONAL AUDIO SYSTEM / 001</div><h1>UNDERGROUND<span>.</span></h1></div>
-        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button>{backupReady && <button className="icon-btn" onClick={downloadPreparedBackup} title="Guardar el respaldo preparado"><HardDriveDownload size={15}/><span>DESCARGAR RESPALDO</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={openBackupPicker} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
+        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button><button className="icon-btn" disabled={backupBusy} onClick={openBackupPicker} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
       </header>
       <section className="hero">
         <div className="hero-copy"><div className="eyebrow red">YOUR MUSIC. YOUR RULES.</div><h2>NO SIGNAL.<br/><em>NO LIMITS.</em></h2><p>Tu biblioteca. Tu dispositivo. Sin streaming. Sin cuentas. Sin anuncios.</p></div>
