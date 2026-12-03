@@ -145,6 +145,7 @@ export default function App() {
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [backupReady, setBackupReady] = useState<{ url: string; filename: string } | null>(null);
   const [scanningDuplicates, setScanningDuplicates] = useState(false);
   const [duplicateScanProgress, setDuplicateScanProgress] = useState({ done: 0, total: 0 });
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
@@ -435,9 +436,37 @@ export default function App() {
   };
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => { void importFiles(event.target.files); event.target.value = ''; };
 
+  const downloadPreparedBackup = () => {
+    if (!backupReady) return;
+    // This click is a direct user gesture, so Android Chrome can start the download.
+    const link = document.createElement('a');
+    link.href = backupReady.url;
+    link.download = backupReady.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    const url = backupReady.url;
+    setBackupReady(null);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setMessage('Descarga del respaldo iniciada. Verificá el archivo en Descargas.');
+  };
+
+  const openBackupPicker = () => {
+    const input = backupFileRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+    if (!input) { setMessage('No se pudo abrir el selector de respaldos.'); return; }
+    try {
+      if (typeof input.showPicker === 'function') input.showPicker();
+      else input.click();
+    } catch {
+      try { input.click(); }
+      catch { setMessage('El navegador bloqueó el selector. Abrí UNDERGROUND desde Chrome y volvé a intentar.'); }
+    }
+  };
+
   const exportBackup = async () => {
     if (backupBusy) return;
     setBackupBusy(true);
+    setMessage('Preparando respaldo: leyendo biblioteca y archivos de audio…');
     try {
       const backupTracks: BackupTrack[] = await Promise.all(tracks.map(async track => {
         const { blob, cover, ...metadata } = track;
@@ -447,14 +476,9 @@ export default function App() {
       const payload = { format: 'UNDERGROUND-PLAYER-BACKUP', version: BACKUP_VERSION, createdAt: new Date().toISOString(), tracks: backupTracks, localStorage: localStorageState };
       const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 3000);
-      setMessage(`Respaldo generado: ${tracks.length} pista(s), incluyendo audio, carátulas y configuración.`);
+      const filename = `underground-backup-${new Date().toISOString().slice(0,10)}.json`;
+      setBackupReady({ url, filename });
+      setMessage(`Respaldo preparado: ${tracks.length} pista(s). Tocá DESCARGAR RESPALDO para guardarlo en el dispositivo.`);
     } catch {
       setMessage('No se pudo generar el respaldo. La biblioteca original permanece intacta.');
     } finally {
@@ -464,6 +488,7 @@ export default function App() {
   const importBackup = async (file: File | undefined) => {
     if (!file || backupBusy) return;
     setBackupBusy(true);
+    setMessage('Leyendo archivo de respaldo…');
     try {
       const payload = JSON.parse(await file.text()) as { format?: string; version?: number; tracks?: unknown[]; localStorage?: Record<string, unknown> };
       if (payload.format !== 'UNDERGROUND-PLAYER-BACKUP' || payload.version !== BACKUP_VERSION || !Array.isArray(payload.tracks) || !payload.localStorage || typeof payload.localStorage !== 'object') {
@@ -572,7 +597,7 @@ export default function App() {
     <main className="main">
       <header className="topbar">
         <div><div className="eyebrow">PERSONAL AUDIO SYSTEM / 001</div><h1>UNDERGROUND<span>.</span></h1></div>
-        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button><button className="icon-btn" disabled={backupBusy} onClick={() => backupFileRef.current?.click()} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
+        <div className="top-actions"><span className="offline"><i/> OFFLINE MODE</span>{!isInstalled && <button className="install-btn" onClick={() => void installApp()}><Plus size={15}/><span>{installPrompt ? 'INSTALAR APP' : 'CÓMO INSTALAR'}</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={() => void exportBackup()} title="Exportar biblioteca y ajustes"><HardDriveDownload size={15}/><span>RESPALDAR</span></button>{backupReady && <button className="icon-btn" onClick={downloadPreparedBackup} title="Guardar el respaldo preparado"><HardDriveDownload size={15}/><span>DESCARGAR RESPALDO</span></button>}<button className="icon-btn" disabled={backupBusy} onClick={openBackupPicker} title="Restaurar desde un respaldo"><HardDriveUpload size={15}/><span>RESTAURAR</span></button><button className="icon-btn" onClick={() => fileRef.current?.click()}><Plus size={17}/><span>IMPORTAR</span></button></div>
       </header>
       <section className="hero">
         <div className="hero-copy"><div className="eyebrow red">YOUR MUSIC. YOUR RULES.</div><h2>NO SIGNAL.<br/><em>NO LIMITS.</em></h2><p>Tu biblioteca. Tu dispositivo. Sin streaming. Sin cuentas. Sin anuncios.</p></div>
@@ -609,7 +634,7 @@ export default function App() {
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
     {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
     <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={updateTime} onLoadedMetadata={updateTime} onEnded={() => { if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-    <input ref={backupFileRef} hidden type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
+    <input ref={backupFileRef} className="backup-file-input" type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
     <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>
     <input ref={fileRef} hidden type="file" accept="audio/*,.flac,.opus" multiple onChange={onFiles}/>
     <input ref={folderRef} hidden type="file" accept="audio/*,.flac,.opus" multiple {...({ webkitdirectory: '', directory: '' } as object)} onChange={onFiles}/>
