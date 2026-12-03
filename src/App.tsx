@@ -170,7 +170,6 @@ export default function App() {
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
-  const [backupReady, setBackupReady] = useState<{ url: string; filename: string } | null>(null);
   const [scanningDuplicates, setScanningDuplicates] = useState(false);
   const [duplicateScanProgress, setDuplicateScanProgress] = useState({ done: 0, total: 0 });
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
