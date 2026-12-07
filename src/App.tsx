@@ -308,7 +308,7 @@ export default function App() {
         ctx.fillRect(i * barWidth + 2, height - barHeight, Math.max(2, barWidth - 4), barHeight);
       }
     };
-    draw();
+    draw(0);
     return () => cancelAnimationFrame(frame);
   }, [showVisualizer, playing]);
   useEffect(() => () => { if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current); audioContextRef.current?.close(); }, []);
