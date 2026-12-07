@@ -193,6 +193,9 @@ export default function App() {
   const lrcRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const lastProgressUiUpdateRef = useRef(0);
+  const lastPlaybackPersistRef = useRef(0);
+  const latestPlaybackRef = useRef<SavedPlayback | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
@@ -208,6 +211,23 @@ export default function App() {
   const activeLyric = currentLyrics.filter(line => line.seconds <= progress).at(-1);
 
   useEffect(() => { getTracks().then(items => { setTracks(items); setMessage(`${items.length} pista(s) recuperadas del almacenamiento local`); try { const rawQueue = localStorage.getItem('underground-playback-queue'); const savedQueue = rawQueue ? JSON.parse(rawQueue) : null; setQueueIds(Array.isArray(savedQueue) ? savedQueue.filter((id: unknown): id is string => typeof id === 'string' && items.some(track => track.id === id)) : items.map(track => track.id)); } catch { setQueueIds(items.map(track => track.id)); } finally { setQueueLoaded(true); } try { const rawPlaylists = localStorage.getItem(PLAYLISTS_KEY); const savedPlaylists = rawPlaylists ? JSON.parse(rawPlaylists) : null; setPlaylists(Array.isArray(savedPlaylists) ? savedPlaylists.filter((item: unknown): item is Playlist => !!item && typeof item === 'object' && typeof (item as Playlist).id === 'string' && typeof (item as Playlist).name === 'string' && Array.isArray((item as Playlist).trackIds)).map((item: Playlist) => ({ ...item, trackIds: item.trackIds.filter(id => items.some(track => track.id === id)) })) : []); } catch { setPlaylists([]); } finally { setPlaylistsLoaded(true); } try { const raw = localStorage.getItem(PLAYBACK_POSITION_KEY); const saved = raw ? JSON.parse(raw) as Partial<SavedPlayback> : null; if (saved && typeof saved.trackId === 'string' && typeof saved.position === 'number' && Number.isFinite(saved.position) && saved.position >= 0 && items.some(track => track.id === saved.trackId)) { savedPlaybackRef.current = { trackId: saved.trackId, position: saved.position }; setActiveId(saved.trackId); } } catch { /* Ignorar estado de reproducción inválido */ } }).catch(() => setMessage('No se pudo acceder al almacenamiento local de este navegador.')); }, []);
+  useEffect(() => {
+    const persistLatestPlayback = () => {
+      const saved = latestPlaybackRef.current;
+      if (!saved) return;
+      try {
+        localStorage.setItem(PLAYBACK_POSITION_KEY, JSON.stringify(saved));
+        lastPlaybackPersistRef.current = Date.now();
+      } catch { /* Storage may be unavailable */ }
+    };
+    const onVisibilityChange = () => { if (document.visibilityState === 'hidden') persistLatestPlayback(); };
+    window.addEventListener('pagehide', persistLatestPlayback);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', persistLatestPlayback);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
   useEffect(() => { try { localStorage.setItem('underground-playback-settings', JSON.stringify({ volume, shuffle, repeat })); } catch { /* Storage may be unavailable */ } }, [volume, shuffle, repeat]);
   useEffect(() => { if (!queueLoaded) return; try { localStorage.setItem('underground-playback-queue', JSON.stringify(queueIds)); } catch { /* Storage may be unavailable */ } }, [queueIds, queueLoaded]);
@@ -267,23 +287,28 @@ export default function App() {
     const analyser = analyserRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    const draw = () => {
+    const count = 48;
+    const values = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
+    let lastDraw = 0;
+    const draw = (timestamp: number) => {
       frame = requestAnimationFrame(draw);
-      const width = canvas.clientWidth * (window.devicePixelRatio || 1);
-      const height = canvas.clientHeight * (window.devicePixelRatio || 1);
+      if (timestamp - lastDraw < 33) return;
+      lastDraw = timestamp;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       ctx.clearRect(0, 0, width, height);
-      const count = 48; const values = new Uint8Array(analyser?.frequencyBinCount || count);
-      analyser?.getByteFrequencyData(values);
+      if (analyser && values) analyser.getByteFrequencyData(values);
       const barWidth = width / count;
       for (let i = 0; i < count; i++) {
-        const value = analyser ? values[i] / 255 : (Math.sin(Date.now() / 260 + i * .45) + 1) * .08;
+        const value = analyser && values ? values[i] / 255 : (Math.sin(Date.now() / 260 + i * .45) + 1) * .08;
         const barHeight = Math.max(3, value * height * .9);
         ctx.fillStyle = '#e3333b';
         ctx.fillRect(i * barWidth + 2, height - barHeight, Math.max(2, barWidth - 4), barHeight);
       }
     };
-    draw();
+    draw(0);
     return () => cancelAnimationFrame(frame);
   }, [showVisualizer, playing]);
   useEffect(() => () => { if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current); audioContextRef.current?.close(); }, []);
@@ -432,7 +457,27 @@ export default function App() {
     const updated = { ...track, favorite: !track.favorite }; await putTrack(updated);
     setTracks(previous => previous.map(item => item.id === track.id ? updated : item));
   };
-  const updateTime = () => { if (audioRef.current) { const position = audioRef.current.currentTime || 0; setProgress(position); setDuration(audioRef.current.duration || 0); if (activeId) { try { localStorage.setItem(PLAYBACK_POSITION_KEY, JSON.stringify({ trackId: activeId, position } satisfies SavedPlayback)); } catch { /* Storage may be unavailable */ } } } };
+  const updateTime = (forcePersist = false) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    const durationValue = Number.isFinite(audio.duration) ? audio.duration : 0;
+    if (activeId) latestPlaybackRef.current = { trackId: activeId, position };
+    const now = Date.now();
+    // Audio timeupdate can fire several times per second. Limit full React renders.
+    if (now - lastProgressUiUpdateRef.current >= 250 || forcePersist) {
+      lastProgressUiUpdateRef.current = now;
+      setProgress(position);
+      setDuration(durationValue);
+    }
+    // Persist at most every 10 seconds, and always on pause/end/page exit.
+    if (activeId && (forcePersist || now - lastPlaybackPersistRef.current >= 10000)) {
+      try {
+        localStorage.setItem(PLAYBACK_POSITION_KEY, JSON.stringify({ trackId: activeId, position } satisfies SavedPlayback));
+        lastPlaybackPersistRef.current = now;
+      } catch { /* Storage may be unavailable */ }
+    }
+  };
   const seek = (value: number) => { if (audioRef.current) { audioRef.current.currentTime = value; setProgress(value); } };
   const startEdit = () => { if (!current) return; setDraft({ title: current.title, artist: current.artist, album: current.album }); setEditing(true); };
   const saveEdit = async () => { if (!current) return; const updated = { ...current, ...draft }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setEditing(false); setMessage('Metadatos actualizados en la biblioteca local.'); };
@@ -707,7 +752,7 @@ export default function App() {
     {showLyrics && <section className="floating-panel lyrics-panel"><div className="panel-head"><strong>LETRAS / LRC</strong><button onClick={() => setShowLyrics(false)}><X size={16}/></button></div><div className="lyrics-body">{currentLyrics.length ? <>{currentLyrics.map((line, index) => <p key={`${line.seconds}-${index}`} className={activeLyric === line ? 'lyric-active' : ''}>{line.text}</p>)}<button className="reset-btn" onClick={() => lrcRef.current?.click()}>CAMBIAR ARCHIVO LRC</button></> : <><p className="muted">No hay letras sincronizadas para esta pista.</p><button className="reset-btn" onClick={() => lrcRef.current?.click()}>IMPORTAR ARCHIVO .LRC</button></>}</div></section>}
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
     {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
-    <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={updateTime} onLoadedMetadata={updateTime} onEnded={() => { if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+    <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={() => updateTime()} onLoadedMetadata={() => updateTime(true)} onEnded={() => { updateTime(true); if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => { updateTime(true); setPlaying(false); }} />
     <input ref={backupFileRef} className="backup-file-input" type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
     <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>
     <input ref={fileRef} hidden type="file" accept="audio/*,.flac,.opus" multiple onChange={onFiles}/>
