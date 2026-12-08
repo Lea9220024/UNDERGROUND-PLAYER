@@ -411,7 +411,13 @@ export default function App() {
     await setupAudioGraph(); setPlaying(value => !value);
   };
   const nextTrack = async (direction: number) => {
-    const sourceIds = playbackContextIds?.length ? playbackContextIds : queueIds;
+    // Playlist context takes priority; otherwise use the manual queue, then the library.
+    // The library is a playback context only and is never copied into the manual queue.
+    const sourceIds = playbackContextIds?.length
+      ? playbackContextIds
+      : queueIds.length
+        ? queueIds
+        : tracks.map(track => track.id);
     const source = sourceIds.map(id => tracks.find(track => track.id === id)).filter((track): track is Track => Boolean(track));
     if (!source.length) { setPlaying(false); audioRef.current?.pause(); return; }
     if (shuffle && direction > 0 && source.length > 1) {
