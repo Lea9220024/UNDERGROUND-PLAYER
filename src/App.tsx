@@ -625,7 +625,7 @@ export default function App() {
         if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.title !== 'string' || typeof item.artist !== 'string' || typeof item.album !== 'string' || typeof item.folder !== 'string' || typeof item.type !== 'string' || typeof item.favorite !== 'boolean' || typeof item.addedAt !== 'number' || !item.blob || typeof item.blob.base64 !== 'string') {
           throw new Error('El respaldo contiene una pista inválida.');
         }
-        return { ...item, blob: base64ToBlob(item.blob.base64, typeof item.blob.type === 'string' ? item.blob.type : ''), ...(item.cover && typeof item.cover.base64 === 'string' ? { cover: base64ToBlob(item.cover.base64, typeof item.cover.type === 'string' ? item.cover.type : 'image/jpeg') } : { cover: undefined }) } as Track;
+        return { ...item, tags: Array.isArray(item.tags) ? item.tags.filter((tag: unknown): tag is string => typeof tag === 'string').map((tag: string) => tag.trim()).filter(Boolean) : [], blob: base64ToBlob(item.blob.base64, typeof item.blob.type === 'string' ? item.blob.type : ''), ...(item.cover && typeof item.cover.base64 === 'string' ? { cover: base64ToBlob(item.cover.base64, typeof item.cover.type === 'string' ? item.cover.type : 'image/jpeg') } : { cover: undefined }) } as Track;
       });
       const allowedKeys = new Set(BACKUP_STORAGE_KEYS);
       const savedState = Object.entries(payload.localStorage).filter(([key, value]) => allowedKeys.has(key) && (typeof value === 'string' || value === null));
