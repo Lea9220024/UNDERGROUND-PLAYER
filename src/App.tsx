@@ -148,6 +148,7 @@ export default function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const ignorePauseUntilPlayRef = useRef(false);
   const savedPlaybackRef = useRef<SavedPlayback | null>(null);
   const [query, setQuery] = useState('');
   const [section, setSection] = useState<Section>('all');
@@ -266,7 +267,6 @@ export default function App() {
     audioRef.current.load();
     setProgress(0); setDuration(0);
     if (savedPlaybackRef.current?.trackId === activeId) { const resumeAt = savedPlaybackRef.current.position; const restorePosition = () => { if (audioRef.current && Number.isFinite(audioRef.current.duration)) { audioRef.current.currentTime = Math.min(resumeAt, Math.max(0, audioRef.current.duration - 0.25)); setProgress(audioRef.current.currentTime); savedPlaybackRef.current = null; } }; audioRef.current.addEventListener('loadedmetadata', restorePosition, { once: true }); }
-    if (playing) audioRef.current.play().catch(() => { setPlaying(false); setMessage('El navegador no pudo reproducir este formato de audio.'); });
     return () => { if (objectUrlRef.current === url) { URL.revokeObjectURL(url); objectUrlRef.current = null; } };
   }, [activeId]);
   useEffect(() => {
@@ -384,7 +384,7 @@ export default function App() {
     if (updates.length) { await putTracks(updates); setTracks(previous => previous.map(track => updates.find(update => update.id === track.id) || track)); setMessage(`${updates.length} archivo(s) LRC asociado(s).`); }
     else setMessage('No se encontraron pistas con el mismo nombre para asociar las letras.');
   };
-  const playTrack = async (id: string, contextIds: string[] | null = null) => { await setupAudioGraph(); setPlaybackContextIds(contextIds); setActiveId(id); setPlaying(true); };
+  const playTrack = async (id: string, contextIds: string[] | null = null) => { await setupAudioGraph(); if (id !== activeId) ignorePauseUntilPlayRef.current = true; setPlaybackContextIds(contextIds); setActiveId(id); setPlaying(true); };
   const queuedTracks = queueIds.map(id => tracks.find(track => track.id === id)).filter((track): track is Track => Boolean(track));
   const allEqPresets = [...BUILTIN_EQ_PRESETS, ...customEqPresets];
   const activeEqPreset = allEqPresets.find(preset => preset.id === activeEqPresetId) || BUILTIN_EQ_PRESETS[0];
@@ -757,7 +757,7 @@ export default function App() {
     {showLyrics && <section className="floating-panel lyrics-panel"><div className="panel-head"><strong>LETRAS / LRC</strong><button onClick={() => setShowLyrics(false)}><X size={16}/></button></div><div className="lyrics-body">{currentLyrics.length ? <>{currentLyrics.map((line, index) => <p key={`${line.seconds}-${index}`} className={activeLyric === line ? 'lyric-active' : ''}>{line.text}</p>)}<button className="reset-btn" onClick={() => lrcRef.current?.click()}>CAMBIAR ARCHIVO LRC</button></> : <><p className="muted">No hay letras sincronizadas para esta pista.</p><button className="reset-btn" onClick={() => lrcRef.current?.click()}>IMPORTAR ARCHIVO .LRC</button></>}</div></section>}
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
     {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
-    <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={() => updateTime()} onLoadedMetadata={() => updateTime(true)} onEnded={() => { updateTime(true); if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => setPlaying(true)} onPause={() => { updateTime(true); setPlaying(false); }} />
+    <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={() => updateTime()} onLoadedMetadata={() => updateTime(true)} onEnded={() => { updateTime(true); if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => { ignorePauseUntilPlayRef.current = false; setPlaying(true); }} onPause={() => { updateTime(true); if (ignorePauseUntilPlayRef.current) return; setPlaying(false); }} />
     <input ref={backupFileRef} className="backup-file-input" type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
     <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>
     <input ref={fileRef} hidden type="file" accept="audio/*,.flac,.opus" multiple onChange={onFiles}/>
