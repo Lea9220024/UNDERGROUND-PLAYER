@@ -1,5 +1,5 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch, HardDriveDownload, HardDriveUpload } from 'lucide-react';
+import { AudioLines, Disc3, Folder, Heart, Music2, Pause, Play, Plus, Search, SkipBack, SkipForward, SlidersHorizontal, Volume2, X, Pencil, Shuffle, Repeat, FileText, Activity, ListMusic, ArrowUp, ArrowDown, Trash2, Library, ScanSearch, HardDriveDownload, HardDriveUpload, Tags } from 'lucide-react';
 
 import type { Track } from './types/track';
 import { deleteTracks, getTracks, putTrack, putTracks, replaceAllTracks } from './storage/musicLibrary';
@@ -8,7 +8,7 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 };
 
-type Section = 'all' | 'favorites' | 'folders';
+type Section = 'all' | 'favorites' | 'folders' | 'tags';
 type Playlist = { id: string; name: string; trackIds: string[]; createdAt: number; updatedAt: number };
 type EqPreset = { id: string; name: string; values: number[] };
 type DuplicateGroup = { hash: string; tracks: Track[] };
@@ -36,6 +36,7 @@ const PLAYBACK_POSITION_KEY = 'underground-last-playback';
 type SavedPlayback = { trackId: string; position: number };
 const audioTypes = /\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i;
 const fmt = (n: number) => `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, '0')}`;
+const parseTags = (value: string) => Array.from(new Map(value.split(',').map(tag => tag.trim()).filter(Boolean).map(tag => [tag.toLocaleLowerCase(), tag])).values());
 type PlaybackSettings = { volume: number; shuffle: boolean; repeat: boolean };
 const readPlaybackSettings = (): PlaybackSettings => {
   try {
@@ -179,7 +180,7 @@ export default function App() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistName, setPlaylistName] = useState('');
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ title: '', artist: '', album: '' });
+  const [draft, setDraft] = useState({ title: '', artist: '', album: '', tags: '' });
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const backupFileRef = useRef<HTMLInputElement>(null);
@@ -204,11 +205,13 @@ export default function App() {
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const current = tracks.find(track => track.id === activeId) || null;
   const folders = useMemo(() => Array.from(new Set(tracks.map(track => track.folder))).sort(), [tracks]);
+  const allTags = useMemo(() => Array.from(new Map(tracks.flatMap(track => track.tags || []).map(tag => [tag.toLocaleLowerCase(), tag])).values()).sort((a, b) => a.localeCompare(b)), [tracks]);
+  const [tagFilter, setTagFilter] = useState('');
   const visible = useMemo(() => tracks.filter(track => {
-    const haystack = `${track.title} ${track.artist} ${track.album} ${track.folder}`.toLowerCase();
+    const haystack = `${track.title} ${track.artist} ${track.album} ${track.folder} ${(track.tags || []).join(' ')}`.toLowerCase();
     const matches = haystack.includes(query.toLowerCase());
-    return matches && (section === 'favorites' ? track.favorite : section === 'folders' ? (!folderFilter || track.folder === folderFilter) : true);
-  }), [tracks, query, section, folderFilter]);
+    return matches && (section === 'favorites' ? track.favorite : section === 'folders' ? (!folderFilter || track.folder === folderFilter) : section === 'tags' ? (!tagFilter || (track.tags || []).some(tag => tag.toLocaleLowerCase() === tagFilter.toLocaleLowerCase())) : true);
+  }), [tracks, query, section, folderFilter, tagFilter]);
   const currentLyrics = useMemo(() => current?.lyrics ? parseLrc(current.lyrics) : [], [current?.lyrics]);
   const activeLyric = currentLyrics.filter(line => line.seconds <= progress).at(-1);
 
@@ -484,13 +487,13 @@ export default function App() {
     }
   };
   const seek = (value: number) => { if (audioRef.current) { audioRef.current.currentTime = value; setProgress(value); } };
-  const startEdit = () => { if (!current) return; setDraft({ title: current.title, artist: current.artist, album: current.album }); setEditing(true); };
-  const saveEdit = async () => { if (!current) return; const updated = { ...current, ...draft }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setEditing(false); setMessage('Metadatos actualizados en la biblioteca local.'); };
+  const startEdit = () => { if (!current) return; setDraft({ title: current.title, artist: current.artist, album: current.album, tags: (current.tags || []).join(', ') }); setEditing(true); };
+  const saveEdit = async () => { if (!current) return; const updated = { ...current, title: draft.title, artist: draft.artist, album: draft.album, tags: parseTags(draft.tags) }; await putTrack(updated); setTracks(previous => previous.map(track => track.id === current.id ? updated : track)); setEditing(false); setMessage('Metadatos actualizados en la biblioteca local.'); };
   const exportMp3Copy = async () => {
     if (!current) return;
     if (!/\.mp3$/i.test(current.name)) { setMessage('La exportación de etiquetas ID3 está disponible únicamente para archivos MP3.'); return; }
     try {
-      const updated = { ...current, ...draft };
+      const updated = { ...current, title: draft.title, artist: draft.artist, album: draft.album, tags: parseTags(draft.tags) };
       await putTrack(updated);
       setTracks(previous => previous.map(track => track.id === current.id ? updated : track));
       const exported = await createMp3WithId3(current.blob, updated);
@@ -622,7 +625,7 @@ export default function App() {
         if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.title !== 'string' || typeof item.artist !== 'string' || typeof item.album !== 'string' || typeof item.folder !== 'string' || typeof item.type !== 'string' || typeof item.favorite !== 'boolean' || typeof item.addedAt !== 'number' || !item.blob || typeof item.blob.base64 !== 'string') {
           throw new Error('El respaldo contiene una pista inválida.');
         }
-        return { ...item, blob: base64ToBlob(item.blob.base64, typeof item.blob.type === 'string' ? item.blob.type : ''), ...(item.cover && typeof item.cover.base64 === 'string' ? { cover: base64ToBlob(item.cover.base64, typeof item.cover.type === 'string' ? item.cover.type : 'image/jpeg') } : { cover: undefined }) } as Track;
+        return { ...item, tags: Array.isArray(item.tags) ? item.tags.filter((tag: unknown): tag is string => typeof tag === 'string').map((tag: string) => tag.trim()).filter(Boolean) : [], blob: base64ToBlob(item.blob.base64, typeof item.blob.type === 'string' ? item.blob.type : ''), ...(item.cover && typeof item.cover.base64 === 'string' ? { cover: base64ToBlob(item.cover.base64, typeof item.cover.type === 'string' ? item.cover.type : 'image/jpeg') } : { cover: undefined }) } as Track;
       });
       const allowedKeys = new Set(BACKUP_STORAGE_KEYS);
       const savedState = Object.entries(payload.localStorage).filter(([key, value]) => allowedKeys.has(key) && (typeof value === 'string' || value === null));
@@ -714,7 +717,8 @@ export default function App() {
       <div className="brand-mark">U<span>.</span></div>
       <button className={section === 'all' ? 'rail-btn selected' : 'rail-btn'} title="Biblioteca" onClick={() => { setSection('all'); setFolderFilter(''); }}><Disc3 /></button>
       <button className={section === 'favorites' ? 'rail-btn selected' : 'rail-btn'} title="Favoritos" onClick={() => setSection('favorites')}><Heart /></button>
-      <button className={section === 'folders' ? 'rail-btn selected' : 'rail-btn'} title="Carpetas" onClick={() => setSection('folders')}><Folder /></button>
+      <button className={section === 'folders' ? 'rail-btn selected' : 'rail-btn'} title="Carpetas" onClick={() => { setSection('folders'); setFolderFilter(''); }}><Folder /></button>
+      <button className={section === 'tags' ? 'rail-btn selected' : 'rail-btn'} title="Etiquetas" onClick={() => { setSection('tags'); setTagFilter(''); }}><Tags /></button>
       <button className={showPlaylists ? 'rail-btn selected' : 'rail-btn'} title="Playlists" onClick={() => { setShowPlaylists(value => !value); setShowQueue(false); }}><Library /></button>
       <div className="rail-bottom"><AudioLines /></div>
     </aside>
@@ -729,15 +733,16 @@ export default function App() {
         <div className="hero-index">EST. 2026<br/>BUILT FOR THE UNDERGROUND</div>
       </section>
       <section className="library-head">
-        <div><div className="eyebrow">COLLECTION / {String(tracks.length).padStart(3, '0')} TRACKS</div><h3>{section === 'favorites' ? 'FAVORITOS' : section === 'folders' ? 'CARPETAS' : 'TU BIBLIOTECA'}<span>.</span></h3></div>
+        <div><div className="eyebrow">COLLECTION / {String(tracks.length).padStart(3, '0')} TRACKS</div><h3>{section === 'favorites' ? 'FAVORITOS' : section === 'folders' ? 'CARPETAS' : section === 'tags' ? 'ETIQUETAS' : 'TU BIBLIOTECA'}<span>.</span></h3></div>
         <div className="library-tools"><button className="outline-btn duplicate-scan-trigger" onClick={() => { setShowDuplicates(true); setShowQueue(false); setShowPlaylists(false); }}><ScanSearch size={15}/> DUPLICADOS</button><div className="search"><Search size={16}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar en tu música"/></div><button className="outline-btn" onClick={() => folderRef.current?.click()}><Folder size={15}/> IMPORTAR CARPETA</button></div>
       </section>
       {section === 'folders' && <div className="folder-strip"><button className={!folderFilter ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setFolderFilter('')}>TODAS LAS CARPETAS</button>{folders.map(folder => <button key={folder} className={folderFilter === folder ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setFolderFilter(folder)}>{folder}</button>)}</div>}
+      {section === 'tags' && <div className="folder-strip"><button className={!tagFilter ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setTagFilter('')}>TODAS LAS ETIQUETAS</button>{allTags.map(tag => <button key={tag.toLocaleLowerCase()} className={tagFilter.toLocaleLowerCase() === tag.toLocaleLowerCase() ? 'folder-chip chosen' : 'folder-chip'} onClick={() => setTagFilter(tag)}>{tag}</button>)}{allTags.length === 0 && <span className="muted">Todavía no hay etiquetas. Asignalas desde Editar metadatos.</span>}</div>}
       <div className="table-head"><span># / TRACK</span><span>ÁLBUM</span><span>CARPETA</span><span>FORMATO</span><span></span></div>
       <section className="track-list">
         {visible.length === 0 ? <div className="empty"><Music2 size={34}/><strong>NO HAY PISTAS TODAVÍA</strong><span>{query ? 'Probá con otra búsqueda.' : 'Importá archivos MP3, FLAC, WAV, M4A u OGG.'}</span><button className="red-btn" onClick={() => fileRef.current?.click()}>SELECCIONAR MÚSICA</button></div> : visible.map(track => <div className={activeId === track.id ? 'track active' : 'track'} key={track.id}>
           <button className="track-play" onClick={() => void playTrack(track.id)}>{activeId === track.id && playing ? <AudioLines size={16}/> : <Play size={15}/>}</button>
-          <div className="track-name" onClick={() => void playTrack(track.id)}><strong>{track.title}</strong><small>{track.artist}</small></div>
+          <div className="track-name" onClick={() => void playTrack(track.id)}><strong>{track.title}</strong><small>{track.artist}</small>{track.tags?.length ? <small className="track-tags">{track.tags.join(' · ')}</small> : null}</div>
           <div className="track-album">{track.album}</div><div className="track-folder">{track.folder}</div><div className="track-type">{track.type}</div>
           <button className="queue-add" title={queueIds.includes(track.id) ? 'Ya está en la cola' : 'Agregar a la cola'} onClick={() => addToQueue(track.id)} disabled={queueIds.includes(track.id)}><Plus size={15}/></button><button className={track.favorite ? 'fav on' : 'fav'} title="Favorito" onClick={() => void toggleFavorite(track)}><Heart size={16} fill={track.favorite ? 'currentColor' : 'none'}/></button>
         </div>)}
@@ -756,7 +761,7 @@ export default function App() {
     {showEQ && <section className="floating-panel eq-panel"><div className="panel-head"><strong>ECUALIZADOR / 5 BANDAS</strong><button onClick={() => setShowEQ(false)}><X size={16}/></button></div><div className="eq-preset-select"><label htmlFor="eq-preset">PRESET ACTIVO</label><select id="eq-preset" value={activeEqPresetId} onChange={event => applyEqPreset(event.target.value)}><optgroup label="PREDEFINIDOS">{BUILTIN_EQ_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{customEqPresets.length > 0 && <optgroup label="PERSONALIZADOS">{customEqPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select></div><div className="eq-sliders">{['60 Hz', '250 Hz', '1 kHz', '4 kHz', '12 kHz'].map((label, index) => <label key={label}><input aria-label={label} type="range" min="-12" max="12" step="1" value={eq[index]} onChange={event => setEq(previous => previous.map((value, i) => i === index ? Number(event.target.value) : value))}/><b>{eq[index] > 0 ? '+' : ''}{eq[index]} dB</b><span>{label}</span></label>)}</div><div className="eq-preset-actions">{eqPresetModified && activeEqPresetIsCustom && <button className="reset-btn" onClick={updateEqPreset}>ACTUALIZAR PRESET</button>}{activeEqPresetIsCustom && <><button className="reset-btn" onClick={renameEqPreset}>RENOMBRAR</button><button className="reset-btn" onClick={deleteEqPreset}>ELIMINAR</button></>}{eqPresetModified && !activeEqPresetIsCustom && <form className="eq-preset-save" onSubmit={event => { event.preventDefault(); saveEqPreset(); }}><input aria-label="Nombre del preset" placeholder="Nombre del preset" value={eqPresetName} onChange={event => setEqPresetName(event.target.value)} maxLength={32}/><button type="submit" disabled={!eqPresetName.trim()}>GUARDAR COMO</button></form>}<button className="reset-btn" onClick={() => applyEqPreset('flat')}>RESTABLECER</button></div></section>}
     {showLyrics && <section className="floating-panel lyrics-panel"><div className="panel-head"><strong>LETRAS / LRC</strong><button onClick={() => setShowLyrics(false)}><X size={16}/></button></div><div className="lyrics-body">{currentLyrics.length ? <>{currentLyrics.map((line, index) => <p key={`${line.seconds}-${index}`} className={activeLyric === line ? 'lyric-active' : ''}>{line.text}</p>)}<button className="reset-btn" onClick={() => lrcRef.current?.click()}>CAMBIAR ARCHIVO LRC</button></> : <><p className="muted">No hay letras sincronizadas para esta pista.</p><button className="reset-btn" onClick={() => lrcRef.current?.click()}>IMPORTAR ARCHIVO .LRC</button></>}</div></section>}
     {showVisualizer && <section className="floating-panel visualizer-panel"><div className="panel-head"><strong>VISUALIZER / AUDIO SPECTRUM</strong><button onClick={() => setShowVisualizer(false)}><X size={16}/></button></div><canvas ref={canvasRef}/></section>}
-    {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
+    {editing && <div className="modal-backdrop"><section className="edit-modal"><div className="panel-head"><strong>EDITAR METADATOS</strong><button onClick={() => setEditing(false)}><X size={16}/></button></div><label>TÍTULO<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label><label>ARTISTA<input value={draft.artist} onChange={event => setDraft({ ...draft, artist: event.target.value })}/></label><label>ÁLBUM<input value={draft.album} onChange={event => setDraft({ ...draft, album: event.target.value })}/></label><label>ETIQUETAS<input value={draft.tags} onChange={event => setDraft({ ...draft, tags: event.target.value })} placeholder="Ej.: hip hop, instrumental, entrenamiento"/><small className="muted">Separá las etiquetas con comas. Se guardan solo en esta biblioteca.</small></label><p className="muted">Guardar cambios actualiza la biblioteca local. Exportar crea una copia MP3 con etiquetas ID3; nunca sobrescribe el archivo original.</p><div className="edit-actions"><button className="outline-btn" disabled={!current?.name.toLowerCase().endsWith('.mp3')} onClick={() => void exportMp3Copy()}>EXPORTAR COPIA MP3</button><button className="red-btn" onClick={() => void saveEdit()}>GUARDAR EN BIBLIOTECA</button></div>{current && !current.name.toLowerCase().endsWith('.mp3') && <p className="muted">La exportación ID3 solo está disponible para archivos MP3.</p>}</section></div>}
     <audio ref={audioRef} preload="metadata" playsInline onTimeUpdate={() => updateTime()} onLoadedMetadata={() => updateTime(true)} onEnded={() => { updateTime(true); if (repeat && audioRef.current) { audioRef.current.currentTime = 0; void audioRef.current.play(); } else void nextTrack(1); }} onPlay={() => { ignorePauseUntilPlayRef.current = false; setPlaying(true); }} onPause={() => { updateTime(true); if (ignorePauseUntilPlayRef.current) return; setPlaying(false); }} />
     <input ref={backupFileRef} className="backup-file-input" type="file" accept="application/json,.json" onChange={event => { void importBackup(event.target.files?.[0]); event.target.value = ''; }}/>
     <input ref={coverRef} hidden type="file" accept="image/*" onChange={event => { void setTrackCover(event.target.files); event.target.value = ""; }}/>

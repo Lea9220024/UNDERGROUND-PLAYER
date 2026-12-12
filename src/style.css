@@ -548,3 +548,8 @@ audio { display: none; }
   opacity: 0 !important;
 }
 .icon-btn:disabled { opacity: .55; cursor: wait; }
+
+
+/* Local library tags */
+.track-tags { overflow:hidden; color:var(--amber) !important; font:8px var(--font-mono) !important; text-overflow:ellipsis; white-space:nowrap; }
+.edit-modal label small { display:block; margin-top:5px; font-size:9px; }
